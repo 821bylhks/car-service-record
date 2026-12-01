@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="20dp">
+
+    <EditText
+        android:id="@+id/etMileage"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:hint="Current Mileage (km)"
+        android:inputType="number"
+        android:textSize="19sp" />
+
+    <EditText
+        android:id="@+id/etServiceType"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_marginTop="10dp"
+        android:hint="Service Type (e.g., Engine Oil, Brake Fluid RBF600)"
+        android:inputType="textCapWords"
+        android:textSize="18sp" />
+
+    <EditText
+        android:id="@+id/etCost"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_marginTop="10dp"
+        android:hint="Cost (e.g., 120.00)"
+        android:inputType="numberDecimal"
+        android:textSize="18sp" />
+
+    <EditText
+        android:id="@+id/etNotes"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_marginTop="10dp"
+        android:hint="Workshop / Oil Grade / Notes"
+        android:inputType="textCapSentences"
+        android:textSize="18sp" />
+</LinearLayout>
