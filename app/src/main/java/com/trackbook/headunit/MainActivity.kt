@@ -5,7 +5,9 @@ import android.view.Gravity
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -35,7 +37,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var db: AppDatabase
     private val serviceAdapter = ServiceRecordAdapter(
+        onEditClick = { record -> showServiceDialog(existingRecord = record) },
         onEndCycleClick = { record -> confirmEndCycle(record) },
+        onRestoreClick = { record -> confirmRestoreCycle(record) },
         onPermanentDeleteClick = { record -> confirmPermanentDelete(record) }
     )
     private val reminderAdapter = ReminderAdapter()
@@ -56,8 +60,8 @@ class MainActivity : AppCompatActivity() {
         seedDefaultSetupIfEmpty()
         observeDatabase()
 
-        binding.btnAddServiceRecord.setOnClickListener { showAddServiceDialog() }
-        binding.btnLogServiceFromReminders.setOnClickListener { showAddServiceDialog() }
+        binding.btnAddServiceRecord.setOnClickListener { showServiceDialog(existingRecord = null) }
+        binding.btnLogServiceFromReminders.setOnClickListener { showServiceDialog(existingRecord = null) }
         binding.btnLogNewSetup.setOnClickListener { cloneOrCreateSetup() }
     }
 
@@ -199,7 +203,20 @@ class MainActivity : AppCompatActivity() {
             .setMessage("Move ${record.category} (${numberFormat.format(record.mileageKm)} km) to Service Log? It will no longer trigger reminders.")
             .setPositiveButton("Ended") { _, _ ->
                 lifecycleScope.launch {
-                    db.serviceDao().markEnded(record.id)
+                    db.serviceDao().setEnded(record.id, true)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun confirmRestoreCycle(record: ServiceRecord) {
+        AlertDialog.Builder(this)
+            .setTitle("Send Back to Active?")
+            .setMessage("Restore ${record.category} (${numberFormat.format(record.mileageKm)} km) to Active service tracking?")
+            .setPositiveButton("Restore") { _, _ ->
+                lifecycleScope.launch {
+                    db.serviceDao().setEnded(record.id, false)
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -244,21 +261,63 @@ class MainActivity : AppCompatActivity() {
         val gravity = if (alignRight) Gravity.END else Gravity.START
         card.tvCornerTitle.text = label
         card.tvCornerTitle.gravity = gravity
-        card.tvColdTag.visibility = if (alignRight) View.GONE else View.VISIBLE
 
-        card.tvPressure.text = String.format(Locale.US, "Pressure: %.1f PSI", corner.coldPressurePsi)
-        card.tvCamber.text = String.format(Locale.US, "Camber: %+.1f°", corner.camberDeg)
-        card.tvToe.text = String.format(Locale.US, "Toe: %+.2f°", corner.toeDeg)
-        card.tvDamper.text = "Damper: C ${corner.compressionClicks} / R ${corner.reboundClicks}"
+        if (corner.pressureBar != null) {
+            card.tvPressure.visibility = View.VISIBLE
+            card.tvPressure.text = String.format(Locale.US, "Pressure: %.2f bar", corner.pressureBar)
+        } else {
+            card.tvPressure.visibility = View.GONE
+        }
 
-        listOf(card.tvPressure, card.tvCamber, card.tvToe, card.tvDamper).forEach {
+        if (corner.camberDeg != null) {
+            card.tvCamber.visibility = View.VISIBLE
+            card.tvCamber.text = String.format(Locale.US, "Camber: %+.1f°", corner.camberDeg)
+        } else {
+            card.tvCamber.visibility = View.GONE
+        }
+
+        if (corner.toeDeg != null) {
+            card.tvToe.visibility = View.VISIBLE
+            card.tvToe.text = String.format(Locale.US, "Toe: %+.2f°", corner.toeDeg)
+        } else {
+            card.tvToe.visibility = View.GONE
+        }
+
+        if (corner.springPreloadMm != null) {
+            card.tvPreload.visibility = View.VISIBLE
+            card.tvPreload.text = String.format(Locale.US, "Preload: %.1f mm", corner.springPreloadMm)
+        } else {
+            card.tvPreload.visibility = View.GONE
+        }
+
+        val damperText: String? = if (corner.linkedDamper) {
+            corner.compressionClicks?.let { "Damper: $it clicks" }
+        } else {
+            val c = corner.compressionClicks
+            val r = corner.reboundClicks
+            when {
+                c != null && r != null -> "Damper: C $c / R $r"
+                c != null -> "Damper: C $c"
+                r != null -> "Damper: R $r"
+                else -> null
+            }
+        }
+
+        if (damperText != null) {
+            card.tvDamper.visibility = View.VISIBLE
+            card.tvDamper.text = damperText
+        } else {
+            card.tvDamper.visibility = View.GONE
+        }
+
+        listOf(card.tvPressure, card.tvCamber, card.tvToe, card.tvPreload, card.tvDamper).forEach {
             it.gravity = gravity
         }
 
         if (alignRight) {
-            card.cornerContentContainer.setPadding(52, 8, 12, 8)
+            card.cornerContentContainer.setPadding(52, 6, 12, 6)
         } else {
-            card.cornerContentContainer.setPadding(12, 8, 52, 8)
+            card.cornerContentContainer.setPadding(12, 6, 52, 6)
         }
 
         card.root.setOnClickListener {
@@ -271,48 +330,62 @@ class MainActivity : AppCompatActivity() {
         current: CornerSetup,
         onSave: (CornerSetup) -> Unit
     ) {
-        val layout = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(40, 16, 40, 8)
-        }
-        val etPsi = EditText(this).apply {
-            hint = "Cold Pressure (PSI)"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText(current.coldPressurePsi.toString())
-        }
-        val etCamber = EditText(this).apply {
-            hint = "Camber (deg, e.g. -2.8)"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
-            setText(current.camberDeg.toString())
-        }
-        val etToe = EditText(this).apply {
-            hint = "Toe (deg, e.g. -0.05 or 0.12)"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
-            setText(current.toeDeg.toString())
-        }
-        val etComp = EditText(this).apply {
-            hint = "Compression Clicks (from full stiff)"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText(current.compressionClicks.toString())
-        }
-        val etReb = EditText(this).apply {
-            hint = "Rebound Clicks (from full stiff)"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText(current.reboundClicks.toString())
-        }
+        val dialogView = layoutInflater.inflate(R.layout.dialog_edit_corner, null)
+        val etPressure = dialogView.findViewById<EditText>(R.id.etCornerPressure)
+        val etCamber = dialogView.findViewById<EditText>(R.id.etCornerCamber)
+        val etToe = dialogView.findViewById<EditText>(R.id.etCornerToe)
+        val etPreload = dialogView.findViewById<EditText>(R.id.etCornerPreload)
+        val cbLinkedDamper = dialogView.findViewById<CheckBox>(R.id.cbLinkedDamper)
+        val rowSingleDamper = dialogView.findViewById<LinearLayout>(R.id.rowSingleDamper)
+        val rowSplitDamper = dialogView.findViewById<LinearLayout>(R.id.rowSplitDamper)
+        val etSingleDamper = dialogView.findViewById<EditText>(R.id.etSingleDamper)
+        val etCompDamper = dialogView.findViewById<EditText>(R.id.etCompDamper)
+        val etRebDamper = dialogView.findViewById<EditText>(R.id.etRebDamper)
 
-        listOf(etPsi, etCamber, etToe, etComp, etReb).forEach { layout.addView(it) }
+        etPressure.setText(current.pressureBar?.toString() ?: "")
+        etCamber.setText(current.camberDeg?.toString() ?: "")
+        etToe.setText(current.toeDeg?.toString() ?: "")
+        etPreload.setText(current.springPreloadMm?.toString() ?: "")
+
+        cbLinkedDamper.isChecked = current.linkedDamper
+        etSingleDamper.setText(current.compressionClicks?.toString() ?: "")
+        etCompDamper.setText(current.compressionClicks?.toString() ?: "")
+        etRebDamper.setText(current.reboundClicks?.toString() ?: "")
+
+        fun updateDamperVisibility(linked: Boolean) {
+            rowSingleDamper.visibility = if (linked) View.VISIBLE else View.GONE
+            rowSplitDamper.visibility = if (linked) View.GONE else View.VISIBLE
+        }
+        updateDamperVisibility(current.linkedDamper)
+
+        cbLinkedDamper.setOnCheckedChangeListener { _, isChecked ->
+            updateDamperVisibility(isChecked)
+        }
 
         AlertDialog.Builder(this)
             .setTitle("Edit $cornerLabel Setup")
-            .setView(layout)
+            .setView(dialogView)
             .setPositiveButton("Save") { _, _ ->
+                val isLinked = cbLinkedDamper.isChecked
+                val compVal = if (isLinked) {
+                    etSingleDamper.text.toString().trim().toIntOrNull()
+                } else {
+                    etCompDamper.text.toString().trim().toIntOrNull()
+                }
+                val rebVal = if (isLinked) {
+                    compVal
+                } else {
+                    etRebDamper.text.toString().trim().toIntOrNull()
+                }
+
                 val updated = CornerSetup(
-                    coldPressurePsi = etPsi.text.toString().toDoubleOrNull() ?: current.coldPressurePsi,
-                    camberDeg = etCamber.text.toString().toDoubleOrNull() ?: current.camberDeg,
-                    toeDeg = etToe.text.toString().toDoubleOrNull() ?: current.toeDeg,
-                    compressionClicks = etComp.text.toString().toIntOrNull() ?: current.compressionClicks,
-                    reboundClicks = etReb.text.toString().toIntOrNull() ?: current.reboundClicks
+                    pressureBar = etPressure.text.toString().trim().toDoubleOrNull(),
+                    camberDeg = etCamber.text.toString().trim().toDoubleOrNull(),
+                    toeDeg = etToe.text.toString().trim().toDoubleOrNull(),
+                    springPreloadMm = etPreload.text.toString().trim().toDoubleOrNull(),
+                    linkedDamper = isLinked,
+                    compressionClicks = compVal,
+                    reboundClicks = rebVal
                 )
                 when (val result = InputValidator.validateCornerSetup(updated)) {
                     is ValidationResult.Valid -> onSave(updated)
@@ -329,7 +402,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showAddServiceDialog() {
+    private fun showServiceDialog(existingRecord: ServiceRecord?) {
         val dialogView = layoutInflater.inflate(R.layout.dialog_add_service, null)
         val spinnerCategory = dialogView.findViewById<Spinner>(R.id.spinnerServiceCategory)
         val etMileage = dialogView.findViewById<EditText>(R.id.etMileage)
@@ -345,41 +418,63 @@ class MainActivity : AppCompatActivity() {
             categories.map { it.displayName }
         )
         spinnerCategory.adapter = catAdapter
+
+        var isInitialBind = existingRecord != null
+        if (existingRecord != null) {
+            val catIdx = categories.indexOfFirst { it.displayName.equals(existingRecord.category, true) }
+                .coerceAtLeast(0)
+            spinnerCategory.setSelection(catIdx)
+            etMileage.setText(existingRecord.mileageKm.toString())
+            etInterval.setText(existingRecord.intervalKm.toString())
+            etServiceType.setText(
+                if (existingRecord.serviceType.equals(existingRecord.category, true)) "" else existingRecord.serviceType
+            )
+            etCost.setText(existingRecord.cost?.toString() ?: "")
+            etNotes.setText(existingRecord.workshopNotes)
+        }
+
         spinnerCategory.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (isInitialBind) {
+                    isInitialBind = false
+                    return
+                }
                 etInterval.setText(categories[pos].defaultIntervalKm.toString())
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
 
+        val dialogTitle = if (existingRecord == null) "Log Car Service" else "Edit Service Record"
+        val positiveLabel = if (existingRecord == null) "Save Record" else "Update Record"
+
         AlertDialog.Builder(this)
-            .setTitle("Log Car Service")
+            .setTitle(dialogTitle)
             .setView(dialogView)
-            .setPositiveButton("Save Record") { _, _ ->
+            .setPositiveButton(positiveLabel) { _, _ ->
                 lifecycleScope.launch {
                     val selectedCategory = categories[spinnerCategory.selectedItemPosition]
-                    val mileage = etMileage.text.toString().toIntOrNull() ?: -1
-                    val interval = etInterval.text.toString().toIntOrNull() ?: selectedCategory.defaultIntervalKm
+                    val mileage = etMileage.text.toString().trim().toIntOrNull() ?: -1
+                    val interval = etInterval.text.toString().trim().toIntOrNull() ?: selectedCategory.defaultIntervalKm
                     val type = etServiceType.text.toString().trim()
-                    val cost = etCost.text.toString().toDoubleOrNull() ?: 0.0
-                    val notes = etNotes.text.toString()
-                    val now = System.currentTimeMillis()
+                    val cost = etCost.text.toString().trim().toDoubleOrNull()
+                    val notes = etNotes.text.toString().trim()
+                    val now = existingRecord?.dateMillis ?: System.currentTimeMillis()
                     val prevMax = db.serviceDao().getMaxMileage()
 
-                    when (val check = InputValidator.validateServiceEntry(mileage, prevMax, now, now, cost, interval)) {
+                    when (val check = InputValidator.validateServiceEntry(mileage, prevMax, now, System.currentTimeMillis(), cost, interval)) {
                         is ValidationResult.Valid -> {
-                            db.serviceDao().insert(
-                                ServiceRecord(
-                                    mileageKm = mileage,
-                                    dateMillis = now,
-                                    category = selectedCategory.displayName,
-                                    serviceType = type.ifBlank { selectedCategory.displayName },
-                                    intervalKm = interval,
-                                    cost = cost,
-                                    workshopNotes = notes,
-                                    isEnded = false
-                                )
+                            val recordToSave = ServiceRecord(
+                                id = existingRecord?.id ?: 0,
+                                mileageKm = mileage,
+                                dateMillis = now,
+                                category = selectedCategory.displayName,
+                                serviceType = type.ifBlank { selectedCategory.displayName },
+                                intervalKm = interval,
+                                cost = cost,
+                                workshopNotes = notes,
+                                isEnded = existingRecord?.isEnded ?: false
                             )
+                            db.serviceDao().insert(recordToSave)
                         }
                         is ValidationResult.Invalid -> {
                             Toast.makeText(this@MainActivity, check.reason, Toast.LENGTH_LONG).show()
@@ -428,9 +523,9 @@ class MainActivity : AppCompatActivity() {
     private fun defaultSepangProfile() = CarSetupProfile(
         presetName = "Sepang International Circuit - Dry",
         loggedAtMileage = 84320,
-        frontLeft = CornerSetup(28.5, -2.8, -0.05, 8, 10),
-        frontRight = CornerSetup(28.5, -2.8, -0.05, 8, 10),
-        rearLeft = CornerSetup(28.5, -2.2, 0.12, 8, 10),
-        rearRight = CornerSetup(28.5, -2.2, 0.12, 8, 10)
+        frontLeft = CornerSetup(2.00, -2.8, -0.05, 5.0, linkedDamper = true, compressionClicks = 8, reboundClicks = 8),
+        frontRight = CornerSetup(2.00, -2.8, -0.05, 5.0, linkedDamper = true, compressionClicks = 8, reboundClicks = 8),
+        rearLeft = CornerSetup(1.90, -2.2, 0.12, 5.0, linkedDamper = true, compressionClicks = 8, reboundClicks = 8),
+        rearRight = CornerSetup(1.90, -2.2, 0.12, 5.0, linkedDamper = true, compressionClicks = 8, reboundClicks = 8)
     )
 }

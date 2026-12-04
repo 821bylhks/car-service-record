@@ -24,7 +24,7 @@ object InputValidator {
         previousMaxMileage: Int?,
         dateMillis: Long,
         nowMillis: Long,
-        cost: Double,
+        cost: Double?,
         intervalKm: Int = 5_000,
         allowOdometerRollback: Boolean = true
     ): ValidationResult {
@@ -40,24 +40,30 @@ object InputValidator {
         if (dateMillis > nowMillis + 60_000L) {
             return ValidationResult.Invalid("Service date cannot be in the future.")
         }
-        if (cost < 0.0) {
+        if (cost != null && cost < 0.0) {
             return ValidationResult.Invalid("Cost cannot be negative.")
         }
         return ValidationResult.Valid
     }
 
     fun validateCornerSetup(corner: CornerSetup, maxDamperClicks: Int = 36): ValidationResult {
-        if (corner.coldPressurePsi !in 10.0..60.0) {
-            return ValidationResult.Invalid("Cold tyre pressure must be between 10.0 and 60.0 PSI.")
+        if (corner.pressureBar != null && corner.pressureBar !in 0.5..4.5) {
+            return ValidationResult.Invalid("Tyre pressure must be between 0.50 and 4.50 bar.")
         }
-        if (corner.camberDeg !in -10.0..5.0) {
+        if (corner.camberDeg != null && corner.camberDeg !in -10.0..5.0) {
             return ValidationResult.Invalid("Camber must be between -10.0° and +5.0°.")
         }
-        if (corner.toeDeg !in -5.0..5.0) {
+        if (corner.toeDeg != null && corner.toeDeg !in -5.0..5.0) {
             return ValidationResult.Invalid("Toe must be between -5.0° and +5.0°.")
         }
-        if (corner.compressionClicks !in 0..maxDamperClicks || corner.reboundClicks !in 0..maxDamperClicks) {
+        if (corner.springPreloadMm != null && corner.springPreloadMm !in 0.0..50.0) {
+            return ValidationResult.Invalid("Spring preload must be between 0.0 and 50.0 mm.")
+        }
+        if (corner.compressionClicks != null && corner.compressionClicks !in 0..maxDamperClicks) {
             return ValidationResult.Invalid("Damper clicks must be between 0 and $maxDamperClicks.")
+        }
+        if (!corner.linkedDamper && corner.reboundClicks != null && corner.reboundClicks !in 0..maxDamperClicks) {
+            return ValidationResult.Invalid("Rebound clicks must be between 0 and $maxDamperClicks.")
         }
         return ValidationResult.Valid
     }

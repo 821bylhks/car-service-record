@@ -25,7 +25,7 @@ data class ServiceRecord(
     val category: String = ServiceCategory.ENGINE_OIL.displayName,
     val serviceType: String,
     val intervalKm: Int = 5_000,
-    val cost: Double,
-    val workshopNotes: String,
+    val cost: Double? = null,
+    val workshopNotes: String = "",
     val isEnded: Boolean = false
 )

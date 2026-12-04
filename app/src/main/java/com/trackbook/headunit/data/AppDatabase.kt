@@ -17,8 +17,8 @@ interface ServiceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(record: ServiceRecord): Long
 
-    @Query("UPDATE service_records SET isEnded = 1 WHERE id = :id")
-    suspend fun markEnded(id: Long)
+    @Query("UPDATE service_records SET isEnded = :ended WHERE id = :id")
+    suspend fun setEnded(id: Long, ended: Boolean)
 
     @Delete
     suspend fun delete(record: ServiceRecord)
@@ -35,7 +35,7 @@ interface CarSetupDao {
 
 @Database(
     entities = [ServiceRecord::class, CarSetupProfile::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

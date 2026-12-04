@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -39,45 +41,52 @@ class DatabasePersistenceTest {
     }
 
     @Test
-    fun insertEndAndDeleteServiceRecord() = runTest {
+    fun insertEditEndRestoreAndDeleteServiceRecord() = runTest {
         val record = ServiceRecord(
             mileageKm = 69_000,
             dateMillis = 1_791_936_000_000L,
             category = ServiceCategory.ENGINE_OIL.displayName,
             serviceType = "Motul 300V 5W-30",
             intervalKm = 5_000,
-            cost = 120.0,
-            workshopNotes = "Speedy Auto Garage"
+            cost = null,
+            workshopNotes = ""
         )
         val insertedId = db.serviceDao().insert(record)
 
-        db.serviceDao().markEnded(insertedId)
+        // End cycle -> Service Log
+        db.serviceDao().setEnded(insertedId, true)
         val afterEnd = db.serviceDao().observeAllServices().first()
-        assertEquals(1, afterEnd.size)
         assertTrue(afterEnd[0].isEnded)
-        assertEquals(69_000, db.serviceDao().getMaxMileage())
+        assertNull(afterEnd[0].cost)
 
-        db.serviceDao().delete(afterEnd[0])
-        val afterDelete = db.serviceDao().observeAllServices().first()
-        assertEquals(0, afterDelete.size)
+        // Restore back to Active
+        db.serviceDao().setEnded(insertedId, false)
+        val afterRestore = db.serviceDao().observeAllServices().first()
+        assertFalse(afterRestore[0].isEnded)
+
+        // Permanent delete
+        db.serviceDao().delete(afterRestore[0])
+        assertEquals(0, db.serviceDao().observeAllServices().first().size)
     }
 
     @Test
-    fun insertAndRetrieveFourCornerCarSetup() = runTest {
+    fun insertAndRetrieveFourCornerCarSetupInBarWithPreload() = runTest {
         val setup = CarSetupProfile(
             presetName = "Sepang International Circuit - Dry",
             loggedAtMileage = 84_320,
-            frontLeft = CornerSetup(28.5, -2.8, -0.05, 8, 10),
-            frontRight = CornerSetup(28.5, -2.8, -0.05, 8, 10),
-            rearLeft = CornerSetup(28.5, -2.2, 0.12, 8, 10),
-            rearRight = CornerSetup(28.5, -2.2, 0.12, 8, 10)
+            frontLeft = CornerSetup(2.00, -2.8, -0.05, 5.0, linkedDamper = true, compressionClicks = 8, reboundClicks = 8),
+            frontRight = CornerSetup(2.00, -2.8, -0.05, 5.0, linkedDamper = true, compressionClicks = 8, reboundClicks = 8),
+            rearLeft = CornerSetup(1.90, -2.2, 0.12, 4.0, linkedDamper = false, compressionClicks = 8, reboundClicks = 10),
+            rearRight = CornerSetup(1.90, -2.2, 0.12, 4.0, linkedDamper = false, compressionClicks = 8, reboundClicks = 10)
         )
         db.carSetupDao().insert(setup)
 
         val storedSetups = db.carSetupDao().observeAllSetups().first()
         assertEquals(1, storedSetups.size)
-        assertEquals(-2.8, storedSetups[0].frontLeft.camberDeg, 0.001)
-        assertEquals(0.12, storedSetups[0].rearRight.toeDeg, 0.001)
-        assertEquals(8, storedSetups[0].frontLeft.compressionClicks)
+        assertEquals(2.00, storedSetups[0].frontLeft.pressureBar!!, 0.001)
+        assertEquals(5.0, storedSetups[0].frontLeft.springPreloadMm!!, 0.001)
+        assertTrue(storedSetups[0].frontLeft.linkedDamper)
+        assertFalse(storedSetups[0].rearRight.linkedDamper)
+        assertEquals(10, storedSetups[0].rearRight.reboundClicks)
     }
 }

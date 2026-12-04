@@ -77,15 +77,33 @@
                 android:textSize="11sp" />
         </LinearLayout>
 
+        <!-- Edit Record Button (Available in both Active & Service Log) -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnEditRecord"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:layout_marginEnd="6dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="60dp"
+            android:paddingHorizontal="10dp"
+            android:text="Edit"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="12sp"
+            app:cornerRadius="8dp"
+            app:strokeColor="@color/text_secondary" />
+
         <!-- Active State Action: Mark Cycle Ended -->
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnMarkEnded"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="38dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:paddingHorizontal="12dp"
+            android:paddingHorizontal="10dp"
             android:text="✓ Ended"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
@@ -93,14 +111,14 @@
             app:cornerRadius="8dp"
             app:strokeColor="@color/accent_blue" />
 
-        <!-- Service Log Archive Controls: ENDED Badge + Permanent Delete -->
+        <!-- Service Log Archive Controls: ENDED Badge + Restore + Permanent Delete -->
         <TextView
             android:id="@+id/tvEndedBadge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
+            android:layout_marginEnd="6dp"
             android:background="@color/bg_sidebar"
-            android:paddingHorizontal="8dp"
+            android:paddingHorizontal="6dp"
             android:paddingVertical="4dp"
             android:text="ENDED"
             android:textColor="@color/text_secondary"
@@ -108,10 +126,27 @@
             android:textStyle="bold"
             android:visibility="gone" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnRestoreActive"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:layout_marginEnd="6dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="10dp"
+            android:text="Restore"
+            android:textAllCaps="false"
+            android:textColor="@color/accent_green"
+            android:textSize="12sp"
+            android:visibility="gone"
+            app:cornerRadius="8dp"
+            app:strokeColor="@color/accent_green" />
+
         <ImageButton
             android:id="@+id/btnPermanentDelete"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:background="@color/accent_blue_glow"
             android:contentDescription="Permanently Delete Record"
             android:src="@android:drawable/ic_menu_delete"

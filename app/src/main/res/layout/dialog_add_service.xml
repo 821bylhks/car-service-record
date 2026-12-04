@@ -33,7 +33,7 @@
         android:layout_width="match_parent"
         android:layout_height="46dp"
         android:layout_marginTop="8dp"
-        android:hint="Details (e.g., Motul 300V 5W-30, RBF600)"
+        android:hint="Details (Optional, e.g., Motul 300V 5W-30)"
         android:inputType="textCapWords"
         android:textSize="14sp" />
 
@@ -42,7 +42,7 @@
         android:layout_width="match_parent"
         android:layout_height="46dp"
         android:layout_marginTop="8dp"
-        android:hint="Cost (e.g., 120.00)"
+        android:hint="Cost (Optional, e.g., 120.00)"
         android:inputType="numberDecimal"
         android:textSize="14sp" />
 
@@ -51,7 +51,7 @@
         android:layout_width="match_parent"
         android:layout_height="46dp"
         android:layout_marginTop="8dp"
-        android:hint="Workshop / Notes"
+        android:hint="Workshop / Notes (Optional)"
         android:inputType="textCapSentences"
         android:textSize="14sp" />
 </LinearLayout>

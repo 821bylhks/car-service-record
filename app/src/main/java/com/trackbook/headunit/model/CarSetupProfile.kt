@@ -5,11 +5,13 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 data class CornerSetup(
-    val coldPressurePsi: Double,
-    val camberDeg: Double,
-    val toeDeg: Double,
-    val compressionClicks: Int,
-    val reboundClicks: Int
+    val pressureBar: Double? = null,
+    val camberDeg: Double? = null,
+    val toeDeg: Double? = null,
+    val springPreloadMm: Double? = null,
+    val linkedDamper: Boolean = true,
+    val compressionClicks: Int? = null,
+    val reboundClicks: Int? = null
 )
 
 @Entity(tableName = "car_setups")

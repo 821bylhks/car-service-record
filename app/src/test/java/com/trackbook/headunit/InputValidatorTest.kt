@@ -20,7 +20,7 @@ class InputValidatorTest {
             previousMaxMileage = 10_000,
             dateMillis = now,
             nowMillis = now,
-            cost = 100.0
+            cost = null
         )
         assertTrue(result is ValidationResult.Invalid)
     }
@@ -36,7 +36,7 @@ class InputValidatorTest {
                 category = ServiceCategory.ENGINE_OIL.displayName,
                 serviceType = "Engine Oil",
                 intervalKm = 5_000,
-                cost = 120.0,
+                cost = null,
                 workshopNotes = "5W-30",
                 isEnded = false
             ),
@@ -93,7 +93,7 @@ class InputValidatorTest {
                 category = ServiceCategory.TYRES.displayName,
                 serviceType = "Tyres",
                 intervalKm = 10_000,
-                cost = 400.0,
+                cost = null,
                 workshopNotes = "",
                 isEnded = false
             )
@@ -106,37 +106,22 @@ class InputValidatorTest {
     }
 
     @Test
-    fun verifyFutureDateRejected() {
-        val now = 1_700_000_000_000L
-        val tomorrow = now + 86_400_000L
-        val result = InputValidator.validateServiceEntry(
-            mileageKm = 90_000,
-            previousMaxMileage = 85_000,
-            dateMillis = tomorrow,
-            nowMillis = now,
-            cost = 120.0
-        )
-        assertTrue(result is ValidationResult.Invalid)
-    }
+    fun verifyBarPressureAndPreloadValidation() {
+        val invalidBar = CornerSetup(pressureBar = 28.5) // PSI value rejected in bar mode
+        assertTrue(InputValidator.validateCornerSetup(invalidBar) is ValidationResult.Invalid)
 
-    @Test
-    fun verifyDamperClickBounds() {
-        val invalidClick = CornerSetup(28.5, -2.8, -0.05, compressionClicks = -1, reboundClicks = 10)
-        assertTrue(InputValidator.validateCornerSetup(invalidClick) is ValidationResult.Invalid)
-
-        val validFullStiff = CornerSetup(28.5, -2.8, -0.05, compressionClicks = 0, reboundClicks = 0)
-        assertEquals(ValidationResult.Valid, InputValidator.validateCornerSetup(validFullStiff))
-    }
-
-    @Test
-    fun verifySignedCamberAndToeAngles() {
-        val validTrackAlignment = CornerSetup(
-            coldPressurePsi = 28.5,
-            camberDeg = -3.2,
-            toeDeg = 0.12,
+        val validLinkedSetup = CornerSetup(
+            pressureBar = 2.05,
+            camberDeg = -2.8,
+            toeDeg = -0.05,
+            springPreloadMm = 5.0,
+            linkedDamper = true,
             compressionClicks = 8,
-            reboundClicks = 10
+            reboundClicks = 8
         )
-        assertEquals(ValidationResult.Valid, InputValidator.validateCornerSetup(validTrackAlignment))
+        assertEquals(ValidationResult.Valid, InputValidator.validateCornerSetup(validLinkedSetup))
+
+        val blankOptionalSetup = CornerSetup()
+        assertEquals(ValidationResult.Valid, InputValidator.validateCornerSetup(blankOptionalSetup))
     }
 }

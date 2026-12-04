@@ -13,7 +13,9 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 class ServiceRecordAdapter(
+    private val onEditClick: (ServiceRecord) -> Unit,
     private val onEndCycleClick: (ServiceRecord) -> Unit,
+    private val onRestoreClick: (ServiceRecord) -> Unit,
     private val onPermanentDeleteClick: (ServiceRecord) -> Unit
 ) : ListAdapter<ServiceRecord, ServiceRecordAdapter.ViewHolder>(DIFF_CALLBACK) {
 
@@ -31,21 +33,37 @@ class ServiceRecordAdapter(
                 "${item.category} • ${item.serviceType}"
             }
             binding.tvRowServiceType.text = label
-            binding.tvRowCost.text = String.format(Locale.US, "$%.2f", item.cost)
+
+            if (item.cost != null) {
+                binding.tvRowCost.visibility = View.VISIBLE
+                binding.tvRowCost.text = String.format(Locale.US, "$%.2f", item.cost)
+            } else {
+                binding.tvRowCost.visibility = View.GONE
+            }
 
             val intervalInfo = "Interval: ${numberFormat.format(item.intervalKm)} km"
-            val notesText = item.workshopNotes.ifBlank { "-" }
-            binding.tvRowNotes.text = "$intervalInfo  |  Notes: $notesText"
+            binding.tvRowNotes.text = if (item.workshopNotes.isNotBlank()) {
+                "$intervalInfo  |  Notes: ${item.workshopNotes}"
+            } else {
+                intervalInfo
+            }
+
+            binding.btnEditRecord.setOnClickListener { onEditClick(item) }
 
             if (item.isEnded) {
                 binding.btnMarkEnded.visibility = View.GONE
                 binding.tvEndedBadge.visibility = View.VISIBLE
+                binding.btnRestoreActive.visibility = View.VISIBLE
                 binding.btnPermanentDelete.visibility = View.VISIBLE
+
+                binding.btnRestoreActive.setOnClickListener { onRestoreClick(item) }
                 binding.btnPermanentDelete.setOnClickListener { onPermanentDeleteClick(item) }
             } else {
                 binding.btnMarkEnded.visibility = View.VISIBLE
                 binding.tvEndedBadge.visibility = View.GONE
+                binding.btnRestoreActive.visibility = View.GONE
                 binding.btnPermanentDelete.visibility = View.GONE
+
                 binding.btnMarkEnded.setOnClickListener { onEndCycleClick(item) }
             }
         }
