@@ -3,7 +3,10 @@ package com.trackbook.headunit
 import com.trackbook.headunit.domain.InputValidator
 import com.trackbook.headunit.domain.ValidationResult
 import com.trackbook.headunit.model.CornerSetup
+import com.trackbook.headunit.model.ServiceCategory
+import com.trackbook.headunit.model.ServiceRecord
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,25 +26,83 @@ class InputValidatorTest {
     }
 
     @Test
-    fun verifyMileageIncreasesChronologically() {
+    fun verifyMultiCategoryEarliestReminderLogic() {
         val now = 1_700_000_000_000L
-        val rejected = InputValidator.validateServiceEntry(
-            mileageKm = 80_000,
-            previousMaxMileage = 82_450,
-            dateMillis = now,
-            nowMillis = now,
-            cost = 85.0
+        val records = listOf(
+            ServiceRecord(
+                id = 1,
+                mileageKm = 69_000,
+                dateMillis = now,
+                category = ServiceCategory.ENGINE_OIL.displayName,
+                serviceType = "Engine Oil",
+                intervalKm = 5_000,
+                cost = 120.0,
+                workshopNotes = "5W-30",
+                isEnded = false
+            ),
+            ServiceRecord(
+                id = 2,
+                mileageKm = 73_000,
+                dateMillis = now,
+                category = ServiceCategory.ATF_GEARBOX.displayName,
+                serviceType = "ATF",
+                intervalKm = 20_000,
+                cost = 180.0,
+                workshopNotes = "Gearbox",
+                isEnded = false
+            ),
+            ServiceRecord(
+                id = 3,
+                mileageKm = 75_500,
+                dateMillis = now,
+                category = ServiceCategory.TYRES.displayName,
+                serviceType = "Tyres",
+                intervalKm = 10_000,
+                cost = 400.0,
+                workshopNotes = "RE-71RS",
+                isEnded = false
+            )
         )
-        assertTrue(rejected is ValidationResult.Invalid)
 
-        val allowed = InputValidator.validateServiceEntry(
-            mileageKm = 85_000,
-            previousMaxMileage = 82_450,
-            dateMillis = now,
-            nowMillis = now,
-            cost = 85.0
+        val earliest = InputValidator.findEarliestReminder(records)!!
+        assertEquals("Engine Oil", earliest.category)
+        assertEquals(74_000, earliest.dueMileageKm)
+        assertEquals(-1_500, earliest.remainingKm)
+        assertTrue(earliest.isOverdue)
+    }
+
+    @Test
+    fun verifyEndedRecordExcludedFromReminders() {
+        val now = 1_700_000_000_000L
+        val records = listOf(
+            ServiceRecord(
+                id = 1,
+                mileageKm = 69_000,
+                dateMillis = now,
+                category = ServiceCategory.ENGINE_OIL.displayName,
+                serviceType = "Engine Oil",
+                intervalKm = 5_000,
+                cost = 120.0,
+                workshopNotes = "",
+                isEnded = true
+            ),
+            ServiceRecord(
+                id = 2,
+                mileageKm = 75_500,
+                dateMillis = now,
+                category = ServiceCategory.TYRES.displayName,
+                serviceType = "Tyres",
+                intervalKm = 10_000,
+                cost = 400.0,
+                workshopNotes = "",
+                isEnded = false
+            )
         )
-        assertEquals(ValidationResult.Valid, allowed)
+
+        val earliest = InputValidator.findEarliestReminder(records)!!
+        assertEquals("Tyres", earliest.category)
+        assertEquals(85_500, earliest.dueMileageKm)
+        assertFalse(earliest.isOverdue)
     }
 
     @Test
@@ -77,10 +138,5 @@ class InputValidatorTest {
             reboundClicks = 10
         )
         assertEquals(ValidationResult.Valid, InputValidator.validateCornerSetup(validTrackAlignment))
-    }
-
-    @Test
-    fun calculateNextService_usesCorrectInterval() {
-        assertEquals(94_320, InputValidator.calculateNextServiceMileage(84_320, 10_000))
     }
 }

@@ -1,12 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_sidebar">#0F1622</color>
-    <color name="bg_main">#0B101B</color>
-    <color name="bg_card">#151E2E</color>
-    <color name="stroke_card">#25334D</color>
-    <color name="accent_blue">#1D74F5</color>
-    <color name="accent_blue_glow">#261D74F5</color>
+    <!-- ZC33S Carbon Charcoal Surfaces -->
+    <color name="bg_sidebar">#161618</color>
+    <color name="bg_main">#0F0F11</color>
+    <color name="bg_card">#1C1C20</color>
+    <color name="stroke_card">#362426</color>
+
+    <!-- ZC33S Metallic Crimson Red & Status Accents -->
+    <color name="accent_blue">#D9232E</color>
+    <color name="accent_blue_glow">#33D9232E</color>
     <color name="accent_amber">#F59E0B</color>
+    <color name="accent_green">#22C55E</color>
+
+    <!-- High-Contrast Cabin Typography -->
     <color name="text_primary">#F8FAFC</color>
-    <color name="text_secondary">#94A3B8</color>
+    <color name="text_secondary">#9CA3AF</color>
 </resources>

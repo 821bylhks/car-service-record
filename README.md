@@ -1,9 +1,3 @@
-# Car Service & Setup (Android 9 Head Unit Edition)
+# Car Service & Setup — ZC33S v1.3 (Android 9 Head Unit)
 
-Landscape-optimized automotive service record book & 4-corner track setup tracker built for 9" Android 9.0 (API 28) head units.
-
-## Build APK via GitHub Actions
-1. Upload all extracted folders/files (including the hidden `.github` folder) into your GitHub repository root.
-2. Open the **Actions** tab in GitHub.
-3. Wait ~2 minutes for **Build Android 9 Head Unit APK** to complete.
-4. Download **CarServiceAndSetup-HeadUnit-APK** from the **Artifacts** section at the bottom of the workflow run.
+Includes Active vs. Service Log lifecycle (`Ended` button + permanent delete in archive), per-category maintenance intervals, smart earliest-due sidebar indicator, live Reminders screen, and ZC33S crimson-red 4-corner Car Setup telemetry.

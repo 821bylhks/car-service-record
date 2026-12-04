@@ -1,11 +1,21 @@
 package com.trackbook.headunit.domain
 
 import com.trackbook.headunit.model.CornerSetup
+import com.trackbook.headunit.model.ServiceRecord
 
 sealed class ValidationResult {
     data object Valid : ValidationResult()
     data class Invalid(val reason: String) : ValidationResult()
 }
+
+data class CategoryReminder(
+    val category: String,
+    val lastMileageKm: Int,
+    val intervalKm: Int,
+    val dueMileageKm: Int,
+    val remainingKm: Int,
+    val isOverdue: Boolean
+)
 
 object InputValidator {
 
@@ -15,13 +25,17 @@ object InputValidator {
         dateMillis: Long,
         nowMillis: Long,
         cost: Double,
-        allowOdometerRollback: Boolean = false
+        intervalKm: Int = 5_000,
+        allowOdometerRollback: Boolean = true
     ): ValidationResult {
         if (mileageKm < 0) {
             return ValidationResult.Invalid("Mileage cannot be negative.")
         }
         if (!allowOdometerRollback && previousMaxMileage != null && mileageKm < previousMaxMileage) {
             return ValidationResult.Invalid("Mileage ($mileageKm km) is lower than last recorded ($previousMaxMileage km).")
+        }
+        if (intervalKm <= 0) {
+            return ValidationResult.Invalid("Service interval must be greater than 0 km.")
         }
         if (dateMillis > nowMillis + 60_000L) {
             return ValidationResult.Invalid("Service date cannot be in the future.")
@@ -50,5 +64,32 @@ object InputValidator {
 
     fun calculateNextServiceMileage(lastMileageKm: Int?, intervalKm: Int = 10_000): Int {
         return (lastMileageKm ?: 0) + intervalKm
+    }
+
+    fun computeReminders(allRecords: List<ServiceRecord>): List<CategoryReminder> {
+        val currentOdometer = allRecords.maxOfOrNull { it.mileageKm } ?: 0
+        val activeRecords = allRecords.filter { !it.isEnded }
+        if (activeRecords.isEmpty()) return emptyList()
+
+        return activeRecords
+            .groupBy { it.category.ifBlank { "Other" } }
+            .mapNotNull { (category, records) ->
+                val latestForCategory = records.maxByOrNull { it.mileageKm } ?: return@mapNotNull null
+                val dueMileage = latestForCategory.mileageKm + latestForCategory.intervalKm
+                val remaining = dueMileage - currentOdometer
+                CategoryReminder(
+                    category = category,
+                    lastMileageKm = latestForCategory.mileageKm,
+                    intervalKm = latestForCategory.intervalKm,
+                    dueMileageKm = dueMileage,
+                    remainingKm = remaining,
+                    isOverdue = remaining < 0
+                )
+            }
+            .sortedBy { it.dueMileageKm }
+    }
+
+    fun findEarliestReminder(allRecords: List<ServiceRecord>): CategoryReminder? {
+        return computeReminders(allRecords).firstOrNull()
     }
 }

@@ -6,11 +6,13 @@ import androidx.test.core.app.ApplicationProvider
 import com.trackbook.headunit.data.AppDatabase
 import com.trackbook.headunit.model.CarSetupProfile
 import com.trackbook.headunit.model.CornerSetup
+import com.trackbook.headunit.model.ServiceCategory
 import com.trackbook.headunit.model.ServiceRecord
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,20 +39,27 @@ class DatabasePersistenceTest {
     }
 
     @Test
-    fun insertServiceRecord_retrievesSuccessfully() = runTest {
+    fun insertEndAndDeleteServiceRecord() = runTest {
         val record = ServiceRecord(
-            mileageKm = 82_450,
+            mileageKm = 69_000,
             dateMillis = 1_791_936_000_000L,
-            serviceType = "Engine Oil & Filter Change",
+            category = ServiceCategory.ENGINE_OIL.displayName,
+            serviceType = "Motul 300V 5W-30",
+            intervalKm = 5_000,
             cost = 120.0,
-            workshopNotes = "Speedy Auto Garage - 5W-30"
+            workshopNotes = "Speedy Auto Garage"
         )
-        db.serviceDao().insert(record)
+        val insertedId = db.serviceDao().insert(record)
 
-        val stored = db.serviceDao().observeAllServices().first()
-        assertEquals(1, stored.size)
-        assertEquals(82_450, stored[0].mileageKm)
-        assertEquals(82_450, db.serviceDao().getMaxMileage())
+        db.serviceDao().markEnded(insertedId)
+        val afterEnd = db.serviceDao().observeAllServices().first()
+        assertEquals(1, afterEnd.size)
+        assertTrue(afterEnd[0].isEnded)
+        assertEquals(69_000, db.serviceDao().getMaxMileage())
+
+        db.serviceDao().delete(afterEnd[0])
+        val afterDelete = db.serviceDao().observeAllServices().first()
+        assertEquals(0, afterDelete.size)
     }
 
     @Test

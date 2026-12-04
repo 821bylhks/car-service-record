@@ -3,40 +3,55 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:padding="20dp">
+    android:padding="16dp">
+
+    <Spinner
+        android:id="@+id/spinnerServiceCategory"
+        android:layout_width="match_parent"
+        android:layout_height="46dp" />
 
     <EditText
         android:id="@+id/etMileage"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="46dp"
+        android:layout_marginTop="8dp"
         android:hint="Current Mileage (km)"
         android:inputType="number"
-        android:textSize="19sp" />
+        android:textSize="15sp" />
+
+    <EditText
+        android:id="@+id/etIntervalKm"
+        android:layout_width="match_parent"
+        android:layout_height="46dp"
+        android:layout_marginTop="8dp"
+        android:hint="Service Interval (km, e.g., 5000)"
+        android:inputType="number"
+        android:textSize="14sp" />
 
     <EditText
         android:id="@+id/etServiceType"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:layout_marginTop="10dp"
-        android:hint="Service Type (e.g., Engine Oil, Brake Fluid RBF600)"
+        android:layout_height="46dp"
+        android:layout_marginTop="8dp"
+        android:hint="Details (e.g., Motul 300V 5W-30, RBF600)"
         android:inputType="textCapWords"
-        android:textSize="18sp" />
+        android:textSize="14sp" />
 
     <EditText
         android:id="@+id/etCost"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:layout_marginTop="10dp"
+        android:layout_height="46dp"
+        android:layout_marginTop="8dp"
         android:hint="Cost (e.g., 120.00)"
         android:inputType="numberDecimal"
-        android:textSize="18sp" />
+        android:textSize="14sp" />
 
     <EditText
         android:id="@+id/etNotes"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:layout_marginTop="10dp"
-        android:hint="Workshop / Oil Grade / Notes"
+        android:layout_height="46dp"
+        android:layout_marginTop="8dp"
+        android:hint="Workshop / Notes"
         android:inputType="textCapSentences"
-        android:textSize="18sp" />
+        android:textSize="14sp" />
 </LinearLayout>

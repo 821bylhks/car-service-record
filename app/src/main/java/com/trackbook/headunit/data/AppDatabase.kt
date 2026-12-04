@@ -17,6 +17,9 @@ interface ServiceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(record: ServiceRecord): Long
 
+    @Query("UPDATE service_records SET isEnded = 1 WHERE id = :id")
+    suspend fun markEnded(id: Long)
+
     @Delete
     suspend fun delete(record: ServiceRecord)
 }
@@ -32,7 +35,7 @@ interface CarSetupDao {
 
 @Database(
     entities = [ServiceRecord::class, CarSetupProfile::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -48,7 +51,10 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "headunit_garage.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

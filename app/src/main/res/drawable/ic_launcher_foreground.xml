@@ -5,21 +5,34 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Top & Bottom Damper Mounts -->
+    <!-- LEFT: COILOVER DAMPER -->
     <path
-        android:fillColor="#F8FAFC"
-        android:pathData="M48,26h12v6h-12zM51,32h6v10h-6zM51,66h6v10h-6zM48,76h12v6h-12z" />
-
-    <!-- Coilover Spring Coils (Amber) -->
+        android:fillColor="#CBD5E1"
+        android:pathData="M36,27h8v5h-8zM38,32h4v8h-4zM38,68h4v8h-4zM36,76h8v5h-8z" />
+    <path
+        android:fillColor="#475569"
+        android:pathData="M37,40h6v28h-6z" />
     <path
         android:fillColor="#00000000"
         android:strokeColor="#F59E0B"
-        android:strokeWidth="3.5"
+        android:strokeWidth="3.2"
         android:strokeLineCap="round"
-        android:pathData="M42,43 L66,46 M42,50 L66,53 M42,57 L66,60 M42,64 L66,66" />
+        android:pathData="M32,42 L48,45 M32,49 L48,52 M32,56 L48,59 M32,63 L48,66" />
 
-    <!-- Center Damper Shaft -->
+    <!-- RIGHT: ENGINE OIL BOTTLE -->
     <path
-        android:fillColor="#1D74F5"
-        android:pathData="M49,41h10v26h-10z" />
+        android:fillColor="#F59E0B"
+        android:pathData="M65,30h7v4h-7z" />
+    <path
+        android:fillColor="#64748B"
+        android:pathData="M64,34 L73,34 L76,42 L76,74 C76,76 74,77 72,77 L58,77 C56,77 55,76 55,74 L55,46 L64,34 Z" />
+    <path
+        android:fillColor="#161618"
+        android:pathData="M69,43 L72,43 L72,56 L69,56 Z" />
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M58,49 L66,49 L66,71 L58,71 Z" />
+    <path
+        android:fillColor="#D9232E"
+        android:pathData="M59,54 L65,54 L65,61 L59,61 Z" />
 </vector>

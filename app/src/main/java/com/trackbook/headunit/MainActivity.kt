@@ -1,10 +1,12 @@
 package com.trackbook.headunit
 
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.EditText
+import android.widget.Spinner
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -18,19 +20,29 @@ import com.trackbook.headunit.domain.InputValidator
 import com.trackbook.headunit.domain.ValidationResult
 import com.trackbook.headunit.model.CarSetupProfile
 import com.trackbook.headunit.model.CornerSetup
+import com.trackbook.headunit.model.ServiceCategory
 import com.trackbook.headunit.model.ServiceRecord
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.abs
 
 class MainActivity : AppCompatActivity() {
 
+    private enum class MainTab { SERVICE, CAR_SETUP, REMINDERS }
+
     private lateinit var binding: ActivityMainBinding
     private lateinit var db: AppDatabase
-    private val serviceAdapter = ServiceRecordAdapter()
+    private val serviceAdapter = ServiceRecordAdapter(
+        onEndCycleClick = { record -> confirmEndCycle(record) },
+        onPermanentDeleteClick = { record -> confirmPermanentDelete(record) }
+    )
+    private val reminderAdapter = ReminderAdapter()
     private val numberFormat = NumberFormat.getIntegerInstance(Locale.US)
     private var loadedSetups: List<CarSetupProfile> = emptyList()
+    private var allServiceRecords: List<ServiceRecord> = emptyList()
+    private var showingServiceLogArchive: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,62 +50,124 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         db = AppDatabase.getInstance(this)
-        setupRecyclerView()
+        setupRecyclerViews()
         setupNavigation()
+        setupServiceFilterToggle()
         seedDefaultSetupIfEmpty()
         observeDatabase()
 
         binding.btnAddServiceRecord.setOnClickListener { showAddServiceDialog() }
+        binding.btnLogServiceFromReminders.setOnClickListener { showAddServiceDialog() }
         binding.btnLogNewSetup.setOnClickListener { cloneOrCreateSetup() }
     }
 
-    private fun setupRecyclerView() {
+    private fun setupRecyclerViews() {
         binding.rvServiceRecords.apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
             adapter = serviceAdapter
         }
+        binding.rvReminders.apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = reminderAdapter
+        }
     }
 
     private fun setupNavigation() {
-        selectTab(isServiceHistory = true)
+        selectTab(MainTab.SERVICE)
 
-        binding.btnNavServiceHistory.setOnClickListener {
-            selectTab(isServiceHistory = true)
-        }
-        binding.btnNavCarSetup.setOnClickListener {
-            selectTab(isServiceHistory = false)
-        }
-        binding.btnNavReminders.setOnClickListener {
-            Toast.makeText(this, "Next service due at ${binding.tvEstimatedNext.text}", Toast.LENGTH_SHORT).show()
-        }
+        binding.btnNavServiceHistory.setOnClickListener { selectTab(MainTab.SERVICE) }
+        binding.btnNavCarSetup.setOnClickListener { selectTab(MainTab.CAR_SETUP) }
+        binding.btnNavReminders.setOnClickListener { selectTab(MainTab.REMINDERS) }
     }
 
-    private fun selectTab(isServiceHistory: Boolean) {
+    private fun selectTab(tab: MainTab) {
         val activeColor = ContextCompat.getColor(this, R.color.accent_blue)
         val inactiveColor = ContextCompat.getColor(this, R.color.text_secondary)
         val activeBg = ContextCompat.getColor(this, R.color.accent_blue_glow)
         val transparent = android.graphics.Color.TRANSPARENT
 
-        binding.layoutServiceHistory.visibility = if (isServiceHistory) View.VISIBLE else View.GONE
-        binding.layoutCarSetup.visibility = if (isServiceHistory) View.GONE else View.VISIBLE
+        binding.layoutServiceHistory.visibility = if (tab == MainTab.SERVICE) View.VISIBLE else View.GONE
+        binding.layoutCarSetup.visibility = if (tab == MainTab.CAR_SETUP) View.VISIBLE else View.GONE
+        binding.layoutReminders.visibility = if (tab == MainTab.REMINDERS) View.VISIBLE else View.GONE
 
-        binding.btnNavServiceHistory.setTextColor(if (isServiceHistory) activeColor else inactiveColor)
-        binding.btnNavServiceHistory.setBackgroundColor(if (isServiceHistory) activeBg else transparent)
+        binding.btnNavServiceHistory.setTextColor(if (tab == MainTab.SERVICE) activeColor else inactiveColor)
+        binding.btnNavServiceHistory.setBackgroundColor(if (tab == MainTab.SERVICE) activeBg else transparent)
 
-        binding.btnNavCarSetup.setTextColor(if (!isServiceHistory) activeColor else inactiveColor)
-        binding.btnNavCarSetup.setBackgroundColor(if (!isServiceHistory) activeBg else transparent)
+        binding.btnNavCarSetup.setTextColor(if (tab == MainTab.CAR_SETUP) activeColor else inactiveColor)
+        binding.btnNavCarSetup.setBackgroundColor(if (tab == MainTab.CAR_SETUP) activeBg else transparent)
+
+        binding.btnNavReminders.setTextColor(if (tab == MainTab.REMINDERS) activeColor else inactiveColor)
+        binding.btnNavReminders.setBackgroundColor(if (tab == MainTab.REMINDERS) activeBg else transparent)
+    }
+
+    private fun setupServiceFilterToggle() {
+        updateToggleVisuals()
+        binding.btnFilterActive.setOnClickListener {
+            showingServiceLogArchive = false
+            updateToggleVisuals()
+            refreshFilteredServiceList()
+        }
+        binding.btnFilterServiceLog.setOnClickListener {
+            showingServiceLogArchive = true
+            updateToggleVisuals()
+            refreshFilteredServiceList()
+        }
+    }
+
+    private fun updateToggleVisuals() {
+        val activeBg = ContextCompat.getColor(this, R.color.accent_blue)
+        val inactiveBg = ContextCompat.getColor(this, R.color.bg_card)
+        val activeText = ContextCompat.getColor(this, R.color.text_primary)
+        val inactiveText = ContextCompat.getColor(this, R.color.text_secondary)
+
+        binding.btnFilterActive.setBackgroundColor(if (!showingServiceLogArchive) activeBg else inactiveBg)
+        binding.btnFilterActive.setTextColor(if (!showingServiceLogArchive) activeText else inactiveText)
+
+        binding.btnFilterServiceLog.setBackgroundColor(if (showingServiceLogArchive) activeBg else inactiveBg)
+        binding.btnFilterServiceLog.setTextColor(if (showingServiceLogArchive) activeText else inactiveText)
+    }
+
+    private fun refreshFilteredServiceList() {
+        val filtered = allServiceRecords.filter { it.isEnded == showingServiceLogArchive }
+        serviceAdapter.submitList(filtered)
     }
 
     private fun observeDatabase() {
         lifecycleScope.launch {
             db.serviceDao().observeAllServices().collect { records ->
-                serviceAdapter.submitList(records)
-                binding.tvTotalServiceCount.text = records.size.toString()
+                allServiceRecords = records
+                refreshFilteredServiceList()
+
+                val activeCount = records.count { !it.isEnded }
+                binding.tvTotalServiceCount.text = "$activeCount active / ${records.size} total"
 
                 val lastMileage = records.maxOfOrNull { it.mileageKm } ?: 0
-                val nextMileage = InputValidator.calculateNextServiceMileage(lastMileage)
                 binding.tvLastMileage.text = "${numberFormat.format(lastMileage)} km"
-                binding.tvEstimatedNext.text = "${numberFormat.format(nextMileage)} km"
+
+                val reminders = InputValidator.computeReminders(records)
+                reminderAdapter.submitList(reminders)
+
+                val earliest = reminders.firstOrNull()
+                if (earliest == null) {
+                    val fallbackNext = InputValidator.calculateNextServiceMileage(lastMileage, 5_000)
+                    binding.tvEstimatedNext.text = "${numberFormat.format(fallbackNext)} km"
+                    binding.tvEstimatedNext.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_amber))
+                    binding.tvEstimatedNextDetail.text = "No active cycle"
+                    binding.tvEstimatedNextDetail.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                } else {
+                    binding.tvEstimatedNext.text = "${numberFormat.format(earliest.dueMileageKm)} km"
+                    if (earliest.isOverdue) {
+                        val over = numberFormat.format(abs(earliest.remainingKm))
+                        binding.tvEstimatedNext.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_blue))
+                        binding.tvEstimatedNextDetail.text = "${earliest.category} (OVERDUE $over km)"
+                        binding.tvEstimatedNextDetail.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_blue))
+                    } else {
+                        val left = numberFormat.format(earliest.remainingKm)
+                        binding.tvEstimatedNext.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_amber))
+                        binding.tvEstimatedNextDetail.text = "${earliest.category} ($left km left)"
+                        binding.tvEstimatedNextDetail.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                    }
+                }
             }
         }
 
@@ -119,17 +193,43 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun confirmEndCycle(record: ServiceRecord) {
+        AlertDialog.Builder(this)
+            .setTitle("End Service Cycle?")
+            .setMessage("Move ${record.category} (${numberFormat.format(record.mileageKm)} km) to Service Log? It will no longer trigger reminders.")
+            .setPositiveButton("Ended") { _, _ ->
+                lifecycleScope.launch {
+                    db.serviceDao().markEnded(record.id)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun confirmPermanentDelete(record: ServiceRecord) {
+        AlertDialog.Builder(this)
+            .setTitle("Permanently Delete Record?")
+            .setMessage("Erase ${record.category} (${numberFormat.format(record.mileageKm)} km) from Service Log? This cannot be undone.")
+            .setPositiveButton("Delete") { _, _ ->
+                lifecycleScope.launch {
+                    db.serviceDao().delete(record)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun renderSetupProfile(profile: CarSetupProfile) {
-        bindCorner(binding.cardFL, "FL", profile.frontLeft) { updated ->
+        bindCorner(binding.cardFL, "FL", profile.frontLeft, alignRight = false) { updated ->
             saveUpdatedCorner(profile.copy(frontLeft = updated))
         }
-        bindCorner(binding.cardFR, "FR", profile.frontRight) { updated ->
+        bindCorner(binding.cardFR, "FR", profile.frontRight, alignRight = true) { updated ->
             saveUpdatedCorner(profile.copy(frontRight = updated))
         }
-        bindCorner(binding.cardRL, "RL", profile.rearLeft) { updated ->
+        bindCorner(binding.cardRL, "RL", profile.rearLeft, alignRight = false) { updated ->
             saveUpdatedCorner(profile.copy(rearLeft = updated))
         }
-        bindCorner(binding.cardRR, "RR", profile.rearRight) { updated ->
+        bindCorner(binding.cardRR, "RR", profile.rearRight, alignRight = true) { updated ->
             saveUpdatedCorner(profile.copy(rearRight = updated))
         }
     }
@@ -138,13 +238,28 @@ class MainActivity : AppCompatActivity() {
         card: ItemCornerCardBinding,
         label: String,
         corner: CornerSetup,
+        alignRight: Boolean,
         onSave: (CornerSetup) -> Unit
     ) {
+        val gravity = if (alignRight) Gravity.END else Gravity.START
         card.tvCornerTitle.text = label
+        card.tvCornerTitle.gravity = gravity
+        card.tvColdTag.visibility = if (alignRight) View.GONE else View.VISIBLE
+
         card.tvPressure.text = String.format(Locale.US, "Pressure: %.1f PSI", corner.coldPressurePsi)
         card.tvCamber.text = String.format(Locale.US, "Camber: %+.1f°", corner.camberDeg)
         card.tvToe.text = String.format(Locale.US, "Toe: %+.2f°", corner.toeDeg)
         card.tvDamper.text = "Damper: C ${corner.compressionClicks} / R ${corner.reboundClicks}"
+
+        listOf(card.tvPressure, card.tvCamber, card.tvToe, card.tvDamper).forEach {
+            it.gravity = gravity
+        }
+
+        if (alignRight) {
+            card.cornerContentContainer.setPadding(52, 8, 12, 8)
+        } else {
+            card.cornerContentContainer.setPadding(12, 8, 52, 8)
+        }
 
         card.root.setOnClickListener {
             showCornerEditDialog(label, corner, onSave)
@@ -158,7 +273,7 @@ class MainActivity : AppCompatActivity() {
     ) {
         val layout = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 12)
+            setPadding(40, 16, 40, 8)
         }
         val etPsi = EditText(this).apply {
             hint = "Cold Pressure (PSI)"
@@ -216,32 +331,53 @@ class MainActivity : AppCompatActivity() {
 
     private fun showAddServiceDialog() {
         val dialogView = layoutInflater.inflate(R.layout.dialog_add_service, null)
+        val spinnerCategory = dialogView.findViewById<Spinner>(R.id.spinnerServiceCategory)
         val etMileage = dialogView.findViewById<EditText>(R.id.etMileage)
+        val etInterval = dialogView.findViewById<EditText>(R.id.etIntervalKm)
         val etServiceType = dialogView.findViewById<EditText>(R.id.etServiceType)
         val etCost = dialogView.findViewById<EditText>(R.id.etCost)
         val etNotes = dialogView.findViewById<EditText>(R.id.etNotes)
+
+        val categories = ServiceCategory.entries
+        val catAdapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            categories.map { it.displayName }
+        )
+        spinnerCategory.adapter = catAdapter
+        spinnerCategory.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                etInterval.setText(categories[pos].defaultIntervalKm.toString())
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
 
         AlertDialog.Builder(this)
             .setTitle("Log Car Service")
             .setView(dialogView)
             .setPositiveButton("Save Record") { _, _ ->
                 lifecycleScope.launch {
+                    val selectedCategory = categories[spinnerCategory.selectedItemPosition]
                     val mileage = etMileage.text.toString().toIntOrNull() ?: -1
-                    val type = etServiceType.text.toString().ifBlank { "General Service" }
+                    val interval = etInterval.text.toString().toIntOrNull() ?: selectedCategory.defaultIntervalKm
+                    val type = etServiceType.text.toString().trim()
                     val cost = etCost.text.toString().toDoubleOrNull() ?: 0.0
                     val notes = etNotes.text.toString()
                     val now = System.currentTimeMillis()
                     val prevMax = db.serviceDao().getMaxMileage()
 
-                    when (val check = InputValidator.validateServiceEntry(mileage, prevMax, now, now, cost)) {
+                    when (val check = InputValidator.validateServiceEntry(mileage, prevMax, now, now, cost, interval)) {
                         is ValidationResult.Valid -> {
                             db.serviceDao().insert(
                                 ServiceRecord(
                                     mileageKm = mileage,
                                     dateMillis = now,
-                                    serviceType = type,
+                                    category = selectedCategory.displayName,
+                                    serviceType = type.ifBlank { selectedCategory.displayName },
+                                    intervalKm = interval,
                                     cost = cost,
-                                    workshopNotes = notes
+                                    workshopNotes = notes,
+                                    isEnded = false
                                 )
                             )
                         }
@@ -258,7 +394,7 @@ class MainActivity : AppCompatActivity() {
     private fun cloneOrCreateSetup() {
         val inputName = EditText(this).apply {
             hint = "Preset Name (e.g., Sepang - Wet / Touge)"
-            setPadding(48, 24, 48, 24)
+            setPadding(40, 20, 40, 20)
         }
         AlertDialog.Builder(this)
             .setTitle("Log New Track / Street Setup")
