@@ -66,21 +66,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var allServiceRecords: List<ServiceRecord> = emptyList()
     private var showingServiceLogArchive: Boolean = false
 
-    // GPS Speedometer state
     private var locationManager: LocationManager? = null
     private var gnssCallback: GnssStatus.Callback? = null
     private var maxSpeedKmh: Int = 0
     private var satellitesLocked: Int = 0
 
-    // Rally Timer state (simultaneous Count Up & Count Down)
     private val timerHandler = Handler(Looper.getMainLooper())
     private var isTimerRunning: Boolean = false
     private var timerStartRealtimeMs: Long = 0L
     private var accumulatedElapsedMs: Long = 0L
-    private var targetDurationMs: Long = 5 * 60 * 1000L // Default 05:00
+    private var targetDurationMs: Long = 5 * 60 * 1000L
     private var lapCounter: Int = 0
 
-    // Live Volt Meter state
     private val prefs by lazy { getSharedPreferences("drivers_busybox_prefs", Context.MODE_PRIVATE) }
     private var voltageOffsetVolts: Double = 0.0
     private var lastRawBatteryMv: Int = 0
@@ -214,7 +211,6 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    // --- SPEEDOMETER ---
     private fun setupSpeedometerControls() {
         binding.btnResetMaxSpeed.setOnClickListener {
             maxSpeedKmh = 0
@@ -295,7 +291,6 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    // --- RALLY TIMER (SIMULTANEOUS COUNT UP & COUNT DOWN) ---
     private fun setupRallyTimerControls() {
         renderRallyTimer(0L)
 
@@ -416,7 +411,6 @@ class MainActivity : AppCompatActivity(), LocationListener {
             .show()
     }
 
-    // --- LIVE VOLT METER ---
     private fun setupVoltMeterControls() {
         binding.cardVoltMeter.setOnClickListener {
             showVoltageCalibrationDialog()
@@ -501,7 +495,6 @@ class MainActivity : AppCompatActivity(), LocationListener {
             .show()
     }
 
-    // --- SERVICE HISTORY & CAR SETUP ---
     private fun setupServiceFilterToggle() {
         updateToggleVisuals()
         binding.btnFilterActive.setOnClickListener {

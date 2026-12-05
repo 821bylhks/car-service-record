@@ -119,8 +119,8 @@ object InputValidator {
 
     fun rawBatteryVoltageToVolts(rawValue: Int, calibrationOffsetVolts: Double = 0.0): Double {
         val baseVolts = when {
-            rawValue > 100_000 -> rawValue / 1_000_000.0 // microvolts
-            rawValue > 100 -> rawValue / 1_000.0         // millivolts (standard Android BatteryManager)
+            rawValue > 100_000 -> rawValue / 1_000_000.0
+            rawValue > 100 -> rawValue / 1_000.0
             rawValue > 0 -> rawValue.toDouble()
             else -> 0.0
         }
