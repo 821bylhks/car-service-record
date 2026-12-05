@@ -49,13 +49,24 @@ class InputValidatorTest {
                 cost = 180.0,
                 workshopNotes = "Gearbox",
                 isEnded = false
+            ),
+            ServiceRecord(
+                id = 3,
+                mileageKm = 75_500,
+                dateMillis = now,
+                category = ServiceCategory.TYRES.displayName,
+                serviceType = "Tyres",
+                intervalKm = 10_000,
+                cost = 400.0,
+                workshopNotes = "RE-71RS",
+                isEnded = false
             )
         )
 
         val earliest = InputValidator.findEarliestReminder(records)!!
         assertEquals("Engine Oil", earliest.category)
         assertEquals(74_000, earliest.dueMileageKm)
-        assertEquals(-1_000, earliest.remainingKm)
+        assertEquals(-1_500, earliest.remainingKm)
         assertTrue(earliest.isOverdue)
     }
 
