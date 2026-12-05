@@ -50,7 +50,7 @@ import kotlin.math.abs
 
 class MainActivity : AppCompatActivity(), LocationListener {
 
-    private enum class MainTab { SERVICE, CAR_SETUP, REMINDERS, SPEEDOMETER, RALLY_TIMER }
+    private enum class MainTab { SERVICE, REMINDERS, CAR_SETUP, SPEEDOMETER, RALLY_TIMER }
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var db: AppDatabase
@@ -179,8 +179,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         selectTab(MainTab.SERVICE)
 
         binding.btnNavServiceHistory.setOnClickListener { selectTab(MainTab.SERVICE) }
-        binding.btnNavCarSetup.setOnClickListener { selectTab(MainTab.CAR_SETUP) }
         binding.btnNavReminders.setOnClickListener { selectTab(MainTab.REMINDERS) }
+        binding.btnNavCarSetup.setOnClickListener { selectTab(MainTab.CAR_SETUP) }
         binding.btnNavSpeedometer.setOnClickListener { selectTab(MainTab.SPEEDOMETER) }
         binding.btnNavRallyTimer.setOnClickListener { selectTab(MainTab.RALLY_TIMER) }
     }
@@ -192,15 +192,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val transparent = android.graphics.Color.TRANSPARENT
 
         binding.layoutServiceHistory.visibility = if (tab == MainTab.SERVICE) View.VISIBLE else View.GONE
-        binding.layoutCarSetup.visibility = if (tab == MainTab.CAR_SETUP) View.VISIBLE else View.GONE
         binding.layoutReminders.visibility = if (tab == MainTab.REMINDERS) View.VISIBLE else View.GONE
+        binding.layoutCarSetup.visibility = if (tab == MainTab.CAR_SETUP) View.VISIBLE else View.GONE
         binding.layoutSpeedometer.visibility = if (tab == MainTab.SPEEDOMETER) View.VISIBLE else View.GONE
         binding.layoutRallyTimer.visibility = if (tab == MainTab.RALLY_TIMER) View.VISIBLE else View.GONE
 
         val navPairs = listOf(
             binding.btnNavServiceHistory to MainTab.SERVICE,
-            binding.btnNavCarSetup to MainTab.CAR_SETUP,
             binding.btnNavReminders to MainTab.REMINDERS,
+            binding.btnNavCarSetup to MainTab.CAR_SETUP,
             binding.btnNavSpeedometer to MainTab.SPEEDOMETER,
             binding.btnNavRallyTimer to MainTab.RALLY_TIMER
         )
