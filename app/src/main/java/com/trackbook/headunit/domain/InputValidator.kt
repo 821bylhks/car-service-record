@@ -150,13 +150,9 @@ object InputValidator {
 
     fun formatMarkersReport(markers: List<RallyMarker>): String {
         if (markers.isEmpty()) return "No markers recorded yet."
-        return markers.joinToString("
-
-") { m ->
-            "Marker #${m.markerNumber}
-" +
-                "Up: ${m.countUpFormatted}   |   Rem: ${m.countDownFormatted}
-" +
+        return markers.joinToString("\n\n") { m ->
+            "Marker #${m.markerNumber}\n" +
+                "Up: ${m.countUpFormatted}   |   Rem: ${m.countDownFormatted}\n" +
                 "GPS: ${m.formattedLocation()}"
         }
     }
