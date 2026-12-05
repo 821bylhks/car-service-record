@@ -12,8 +12,8 @@ android {
         applicationId = "com.trackbook.headunit"
         minSdk = 28
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.5.2-ZC33S"
+        versionCode = 9
+        versionName = "1.6-ZC33S"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

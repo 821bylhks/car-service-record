@@ -632,7 +632,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- VIEW 5: RALLY TIMER (SIMULTANEOUS COUNT UP & COUNT DOWN + SWC VOL+/VOL-) -->
+        <!-- VIEW 5: RALLY TIMER (SIMULTANEOUS COUNT UP & COUNT DOWN + MARKERS + SWC VOL+/VOL-) -->
         <LinearLayout
             android:id="@+id/layoutRallyTimer"
             android:layout_width="match_parent"
@@ -647,36 +647,54 @@
                 android:orientation="horizontal">
 
                 <TextView
-                    android:layout_width="0dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
                     android:text="RALLY TIMER"
                     android:textColor="@color/text_primary"
-                    android:textSize="18sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvLastSplitInfo"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="10dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Marker: --"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11.5sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnViewMarkers"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="Markers (0)"
+                    android:textAllCaps="false"
+                    android:textColor="@color/accent_amber"
+                    android:textSize="11sp"
+                    app:cornerRadius="8dp"
+                    app:strokeColor="@color/accent_amber" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnSwcToggle"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
-                    android:layout_marginEnd="10dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:paddingHorizontal="10dp"
+                    android:paddingHorizontal="8dp"
                     android:text="SWC VOL+/−: ON"
                     android:textColor="@color/accent_green"
-                    android:textSize="11sp"
+                    android:textSize="10.5sp"
                     app:cornerRadius="8dp"
                     app:strokeColor="@color/stroke_card" />
-
-                <TextView
-                    android:id="@+id/tvLastSplitInfo"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Split: --"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
             </LinearLayout>
 
             <!-- TOP CARD: STAGE ELAPSED (COUNT UP) -->
@@ -808,7 +826,7 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- BOTTOM CONTROLS: START / PAUSE (VOL+) | LAP / SPLIT (VOL-) | RESET -->
+            <!-- BOTTOM CONTROLS: START / PAUSE (VOL+) | MARKER (VOL-) | RESET -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="52dp"
@@ -831,7 +849,7 @@
                     app:cornerRadius="10dp" />
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnRallyLapSplit"
+                    android:id="@+id/btnRallyMarker"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
@@ -839,9 +857,10 @@
                     android:layout_weight="1"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:text="LAP / SPLIT"
+                    android:text="MARKER"
                     android:textColor="@color/text_primary"
                     android:textSize="13sp"
+                    android:textStyle="bold"
                     app:cornerRadius="10dp"
                     app:strokeColor="@color/text_secondary" />
 

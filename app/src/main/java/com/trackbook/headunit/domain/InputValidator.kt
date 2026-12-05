@@ -2,6 +2,7 @@ package com.trackbook.headunit.domain
 
 import android.view.KeyEvent
 import com.trackbook.headunit.model.CornerSetup
+import com.trackbook.headunit.model.RallyMarker
 import com.trackbook.headunit.model.ServiceRecord
 import java.util.Locale
 import kotlin.math.abs
@@ -13,7 +14,7 @@ sealed class ValidationResult {
 
 enum class SwcTimerAction {
     START_PAUSE,
-    LAP_SPLIT,
+    DROP_MARKER,
     NONE
 }
 
@@ -142,8 +143,21 @@ object InputValidator {
         if (!isRallyTabActive || !isSwcControlEnabled) return SwcTimerAction.NONE
         return when (keyCode) {
             KeyEvent.KEYCODE_VOLUME_UP -> SwcTimerAction.START_PAUSE
-            KeyEvent.KEYCODE_VOLUME_DOWN -> SwcTimerAction.LAP_SPLIT
+            KeyEvent.KEYCODE_VOLUME_DOWN -> SwcTimerAction.DROP_MARKER
             else -> SwcTimerAction.NONE
+        }
+    }
+
+    fun formatMarkersReport(markers: List<RallyMarker>): String {
+        if (markers.isEmpty()) return "No markers recorded yet."
+        return markers.joinToString("
+
+") { m ->
+            "Marker #${m.markerNumber}
+" +
+                "Up: ${m.countUpFormatted}   |   Rem: ${m.countDownFormatted}
+" +
+                "GPS: ${m.formattedLocation()}"
         }
     }
 }

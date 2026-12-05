@@ -5,6 +5,7 @@ import com.trackbook.headunit.domain.InputValidator
 import com.trackbook.headunit.domain.SwcTimerAction
 import com.trackbook.headunit.domain.ValidationResult
 import com.trackbook.headunit.model.CornerSetup
+import com.trackbook.headunit.model.RallyMarker
 import com.trackbook.headunit.model.ServiceCategory
 import com.trackbook.headunit.model.ServiceRecord
 import org.junit.Assert.assertEquals
@@ -105,14 +106,13 @@ class InputValidatorTest {
             )
         )
         assertEquals(
-            SwcTimerAction.LAP_SPLIT,
+            SwcTimerAction.DROP_MARKER,
             InputValidator.mapSwcKeyToTimerAction(
                 keyCode = KeyEvent.KEYCODE_VOLUME_DOWN,
                 isRallyTabActive = true,
                 isSwcControlEnabled = true
             )
         )
-        // Must not intercept volume when on another tab or when disabled
         assertEquals(
             SwcTimerAction.NONE,
             InputValidator.mapSwcKeyToTimerAction(
@@ -129,6 +129,19 @@ class InputValidatorTest {
                 isSwcControlEnabled = false
             )
         )
+    }
+
+    @Test
+    fun verifyRallyMarkerReportFormatting() {
+        assertEquals("No markers recorded yet.", InputValidator.formatMarkersReport(emptyList()))
+        val markers = listOf(
+            RallyMarker(1, "01:12.4", "03:47.6", 5.297123, 100.265432, 94)
+        )
+        val report = InputValidator.formatMarkersReport(markers)
+        assertTrue(report.contains("Marker #1"))
+        assertTrue(report.contains("01:12.4"))
+        assertTrue(report.contains("03:47.6"))
+        assertTrue(report.contains("5.297123, 100.265432"))
     }
 
     @Test

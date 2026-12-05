@@ -5,7 +5,6 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- 3-Spoke Brushed Aluminum Racing Steering Wheel (No Paddle Shifters) -->
     <path
         android:fillColor="#CBD5E1"
         android:pathData="M24,50 L44,50 L44,58 L24,58 Z M64,50 L84,50 L84,58 L64,58 Z" />

@@ -41,6 +41,7 @@ import com.trackbook.headunit.domain.SwcTimerAction
 import com.trackbook.headunit.domain.ValidationResult
 import com.trackbook.headunit.model.CarSetupProfile
 import com.trackbook.headunit.model.CornerSetup
+import com.trackbook.headunit.model.RallyMarker
 import com.trackbook.headunit.model.ServiceCategory
 import com.trackbook.headunit.model.ServiceRecord
 import kotlinx.coroutines.flow.first
@@ -69,19 +70,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var showingServiceLogArchive: Boolean = false
     private var currentTab: MainTab = MainTab.SERVICE
 
-    // GPS Speedometer state
+    // GPS Speedometer & Location state
     private var locationManager: LocationManager? = null
     private var gnssCallback: GnssStatus.Callback? = null
     private var maxSpeedKmh: Int = 0
+    private var currentSpeedKmh: Int = 0
     private var satellitesLocked: Int = 0
+    private var lastKnownLocation: Location? = null
 
-    // Rally Timer state (simultaneous Count Up & Count Down + SWC Steering Wheel Control)
+    // Rally Timer state (simultaneous Count Up & Count Down + Markers + SWC VOL+/VOL-)
     private val timerHandler = Handler(Looper.getMainLooper())
     private var isTimerRunning: Boolean = false
     private var timerStartRealtimeMs: Long = 0L
     private var accumulatedElapsedMs: Long = 0L
     private var targetDurationMs: Long = 5 * 60 * 1000L
-    private var lapCounter: Int = 0
+    private val recordedMarkers = mutableListOf<RallyMarker>()
     private var swcTimerControlEnabled: Boolean = true
 
     // Live Volt Meter state
@@ -183,7 +186,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             if (event?.repeatCount == 0) {
                 when (action) {
                     SwcTimerAction.START_PAUSE -> toggleRallyTimerStartPause()
-                    SwcTimerAction.LAP_SPLIT -> recordRallyLapSplit()
+                    SwcTimerAction.DROP_MARKER -> recordRallyMarker()
                     SwcTimerAction.NONE -> Unit
                 }
             }
@@ -282,9 +285,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
         runCatching {
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 250L, 0f, this)
+                lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let {
+                    if (lastKnownLocation == null) lastKnownLocation = it
+                }
             }
             if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 0f, this)
+                lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let {
+                    if (lastKnownLocation == null) lastKnownLocation = it
+                }
             }
             val callback = object : GnssStatus.Callback() {
                 override fun onSatelliteStatusChanged(status: GnssStatus) {
@@ -316,7 +325,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     override fun onLocationChanged(location: Location) {
+        lastKnownLocation = location
         val speedKmh = InputValidator.metersPerSecondToKmh(location.speed)
+        currentSpeedKmh = speedKmh
         binding.tvSpeedDigital.text = speedKmh.toString()
         binding.progressSpeedBar.progress = speedKmh.coerceIn(0, 240)
 
@@ -333,15 +344,20 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    // --- RALLY TIMER (SIMULTANEOUS COUNT UP & COUNT DOWN + STEERING WHEEL VOL+/VOL-) ---
+    // --- RALLY TIMER (SIMULTANEOUS COUNT UP & COUNT DOWN + MARKERS + SWC VOL+/VOL-) ---
     private fun setupRallyTimerControls() {
         renderRallyTimer(0L)
         updateSwcBadgeUi()
+        updateMarkerHeaderUi()
 
         binding.btnSwcToggle.setOnClickListener {
             swcTimerControlEnabled = !swcTimerControlEnabled
             prefs.edit().putBoolean("swc_timer_enabled", swcTimerControlEnabled).apply()
             updateSwcBadgeUi()
+        }
+
+        binding.btnViewMarkers.setOnClickListener {
+            showAllMarkersDialog()
         }
 
         binding.btnPresetTarget.setOnClickListener {
@@ -362,17 +378,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
             toggleRallyTimerStartPause()
         }
 
-        binding.btnRallyLapSplit.setOnClickListener {
-            recordRallyLapSplit()
+        binding.btnRallyMarker.setOnClickListener {
+            recordRallyMarker()
         }
 
         binding.btnRallyReset.setOnClickListener {
             isTimerRunning = false
             timerHandler.removeCallbacks(timerTickRunnable)
             accumulatedElapsedMs = 0L
-            lapCounter = 0
+            recordedMarkers.clear()
             binding.btnRallyStartPause.text = "START / PAUSE"
-            binding.tvLastSplitInfo.text = "Split: --"
+            updateMarkerHeaderUi()
             renderRallyTimer(0L)
         }
     }
@@ -386,6 +402,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
         } else {
             binding.btnSwcToggle.text = "SWC VOL+/−: OFF"
             binding.btnSwcToggle.setTextColor(muted)
+        }
+    }
+
+    private fun updateMarkerHeaderUi() {
+        binding.btnViewMarkers.text = "Markers (${recordedMarkers.size})"
+        val latest = recordedMarkers.lastOrNull()
+        binding.tvLastSplitInfo.text = if (latest == null) {
+            "Marker: --"
+        } else {
+            val locTag = if (latest.latitude != null && latest.longitude != null) {
+                String.format(Locale.US, "%.4f, %.4f", latest.latitude, latest.longitude)
+            } else {
+                "No GPS"
+            }
+            "#${latest.markerNumber}  Up ${latest.countUpFormatted} | $locTag"
         }
     }
 
@@ -403,18 +434,36 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    private fun recordRallyLapSplit() {
+    private fun recordRallyMarker() {
         val currentElapsed = if (isTimerRunning) {
             accumulatedElapsedMs + (SystemClock.elapsedRealtime() - timerStartRealtimeMs)
         } else {
             accumulatedElapsedMs
         }
-        if (currentElapsed > 0L) {
-            lapCounter++
-            val upText = InputValidator.formatTimerMillis(currentElapsed)
-            val downText = InputValidator.formatTimerMillis(targetDurationMs - currentElapsed)
-            binding.tvLastSplitInfo.text = "Split #$lapCounter  |  Up: $upText  |  Rem: $downText"
-        }
+        val markerNum = recordedMarkers.size + 1
+        val upText = InputValidator.formatTimerMillis(currentElapsed)
+        val downText = InputValidator.formatTimerMillis(targetDurationMs - currentElapsed)
+        val loc = lastKnownLocation
+
+        val marker = RallyMarker(
+            markerNumber = markerNum,
+            countUpFormatted = upText,
+            countDownFormatted = downText,
+            latitude = loc?.latitude,
+            longitude = loc?.longitude,
+            speedKmh = currentSpeedKmh
+        )
+        recordedMarkers.add(marker)
+        updateMarkerHeaderUi()
+    }
+
+    private fun showAllMarkersDialog() {
+        val report = InputValidator.formatMarkersReport(recordedMarkers)
+        AlertDialog.Builder(this)
+            .setTitle("Recorded Markers (${recordedMarkers.size})")
+            .setMessage(report)
+            .setPositiveButton("Close", null)
+            .show()
     }
 
     private fun renderRallyTimer(elapsedMs: Long) {
