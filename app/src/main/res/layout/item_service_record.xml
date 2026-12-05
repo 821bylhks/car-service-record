@@ -77,7 +77,6 @@
                 android:textSize="11sp" />
         </LinearLayout>
 
-        <!-- Edit Record Button (Available in both Active & Service Log) -->
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnEditRecord"
             style="@style/Widget.Material3.Button.OutlinedButton"
@@ -95,7 +94,6 @@
             app:cornerRadius="8dp"
             app:strokeColor="@color/text_secondary" />
 
-        <!-- Active State Action: Mark Cycle Ended -->
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnMarkEnded"
             style="@style/Widget.Material3.Button.OutlinedButton"
@@ -111,7 +109,6 @@
             app:cornerRadius="8dp"
             app:strokeColor="@color/accent_blue" />
 
-        <!-- Service Log Archive Controls: ENDED Badge + Restore + Permanent Delete -->
         <TextView
             android:id="@+id/tvEndedBadge"
             android:layout_width="wrap_content"

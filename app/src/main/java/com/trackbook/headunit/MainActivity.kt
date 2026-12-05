@@ -1,6 +1,21 @@
 package com.trackbook.headunit
 
+import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.location.GnssStatus
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.BatteryManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.AdapterView
@@ -9,7 +24,9 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Spinner
+import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -26,13 +43,14 @@ import com.trackbook.headunit.model.ServiceCategory
 import com.trackbook.headunit.model.ServiceRecord
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), LocationListener {
 
-    private enum class MainTab { SERVICE, CAR_SETUP, REMINDERS }
+    private enum class MainTab { SERVICE, CAR_SETUP, REMINDERS, SPEEDOMETER, RALLY_TIMER }
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var db: AppDatabase
@@ -48,21 +66,105 @@ class MainActivity : AppCompatActivity() {
     private var allServiceRecords: List<ServiceRecord> = emptyList()
     private var showingServiceLogArchive: Boolean = false
 
+    // GPS Speedometer state
+    private var locationManager: LocationManager? = null
+    private var gnssCallback: GnssStatus.Callback? = null
+    private var maxSpeedKmh: Int = 0
+    private var satellitesLocked: Int = 0
+
+    // Rally Timer state (simultaneous Count Up & Count Down)
+    private val timerHandler = Handler(Looper.getMainLooper())
+    private var isTimerRunning: Boolean = false
+    private var timerStartRealtimeMs: Long = 0L
+    private var accumulatedElapsedMs: Long = 0L
+    private var targetDurationMs: Long = 5 * 60 * 1000L // Default 05:00
+    private var lapCounter: Int = 0
+
+    // Live Volt Meter state
+    private val prefs by lazy { getSharedPreferences("drivers_busybox_prefs", Context.MODE_PRIVATE) }
+    private var voltageOffsetVolts: Double = 0.0
+    private var lastRawBatteryMv: Int = 0
+
+    private val locationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            startGpsUpdates()
+        } else {
+            binding.tvGpsSatellites.text = "GPS PERMISSION DENIED"
+        }
+    }
+
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val rawMv = intent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
+            if (rawMv > 0) {
+                lastRawBatteryMv = rawMv
+                updateVoltageUi(rawMv)
+            }
+        }
+    }
+
+    private val timerTickRunnable = object : Runnable {
+        override fun run() {
+            if (!isTimerRunning) return
+            val nowMs = SystemClock.elapsedRealtime()
+            val totalElapsed = accumulatedElapsedMs + (nowMs - timerStartRealtimeMs)
+            renderRallyTimer(totalElapsed)
+            timerHandler.postDelayed(this, 100L)
+        }
+    }
+
+    private val voltagePollRunnable = object : Runnable {
+        override fun run() {
+            refreshVoltageFromHardware()
+            timerHandler.postDelayed(this, 2_000L)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
         db = AppDatabase.getInstance(this)
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        voltageOffsetVolts = prefs.getFloat("voltage_offset", 0.0f).toDouble()
+
         setupRecyclerViews()
         setupNavigation()
         setupServiceFilterToggle()
+        setupSpeedometerControls()
+        setupRallyTimerControls()
+        setupVoltMeterControls()
         seedDefaultSetupIfEmpty()
         observeDatabase()
 
         binding.btnAddServiceRecord.setOnClickListener { showServiceDialog(existingRecord = null) }
         binding.btnLogServiceFromReminders.setOnClickListener { showServiceDialog(existingRecord = null) }
         binding.btnLogNewSetup.setOnClickListener { cloneOrCreateSetup() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        refreshVoltageFromHardware()
+        timerHandler.postDelayed(voltagePollRunnable, 2_000L)
+        ensureLocationPermissionAndStart()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        runCatching { unregisterReceiver(batteryReceiver) }
+        timerHandler.removeCallbacks(voltagePollRunnable)
+        stopGpsUpdates()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        timerHandler.removeCallbacks(timerTickRunnable)
     }
 
     private fun setupRecyclerViews() {
@@ -82,6 +184,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnNavServiceHistory.setOnClickListener { selectTab(MainTab.SERVICE) }
         binding.btnNavCarSetup.setOnClickListener { selectTab(MainTab.CAR_SETUP) }
         binding.btnNavReminders.setOnClickListener { selectTab(MainTab.REMINDERS) }
+        binding.btnNavSpeedometer.setOnClickListener { selectTab(MainTab.SPEEDOMETER) }
+        binding.btnNavRallyTimer.setOnClickListener { selectTab(MainTab.RALLY_TIMER) }
     }
 
     private fun selectTab(tab: MainTab) {
@@ -93,17 +197,311 @@ class MainActivity : AppCompatActivity() {
         binding.layoutServiceHistory.visibility = if (tab == MainTab.SERVICE) View.VISIBLE else View.GONE
         binding.layoutCarSetup.visibility = if (tab == MainTab.CAR_SETUP) View.VISIBLE else View.GONE
         binding.layoutReminders.visibility = if (tab == MainTab.REMINDERS) View.VISIBLE else View.GONE
+        binding.layoutSpeedometer.visibility = if (tab == MainTab.SPEEDOMETER) View.VISIBLE else View.GONE
+        binding.layoutRallyTimer.visibility = if (tab == MainTab.RALLY_TIMER) View.VISIBLE else View.GONE
 
-        binding.btnNavServiceHistory.setTextColor(if (tab == MainTab.SERVICE) activeColor else inactiveColor)
-        binding.btnNavServiceHistory.setBackgroundColor(if (tab == MainTab.SERVICE) activeBg else transparent)
-
-        binding.btnNavCarSetup.setTextColor(if (tab == MainTab.CAR_SETUP) activeColor else inactiveColor)
-        binding.btnNavCarSetup.setBackgroundColor(if (tab == MainTab.CAR_SETUP) activeBg else transparent)
-
-        binding.btnNavReminders.setTextColor(if (tab == MainTab.REMINDERS) activeColor else inactiveColor)
-        binding.btnNavReminders.setBackgroundColor(if (tab == MainTab.REMINDERS) activeBg else transparent)
+        val navPairs = listOf(
+            binding.btnNavServiceHistory to MainTab.SERVICE,
+            binding.btnNavCarSetup to MainTab.CAR_SETUP,
+            binding.btnNavReminders to MainTab.REMINDERS,
+            binding.btnNavSpeedometer to MainTab.SPEEDOMETER,
+            binding.btnNavRallyTimer to MainTab.RALLY_TIMER
+        )
+        navPairs.forEach { (button, targetTab) ->
+            val isSelected = tab == targetTab
+            button.setTextColor(if (isSelected) activeColor else inactiveColor)
+            button.setBackgroundColor(if (isSelected) activeBg else transparent)
+        }
     }
 
+    // --- SPEEDOMETER ---
+    private fun setupSpeedometerControls() {
+        binding.btnResetMaxSpeed.setOnClickListener {
+            maxSpeedKmh = 0
+            binding.tvMaxSpeed.text = "0 km/h"
+        }
+    }
+
+    private fun ensureLocationPermissionAndStart() {
+        val fineGranted = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (fineGranted) {
+            startGpsUpdates()
+        } else {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
+    }
+
+    @Suppress("MissingPermission")
+    private fun startGpsUpdates() {
+        val lm = locationManager ?: return
+        runCatching {
+            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 250L, 0f, this)
+            }
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 0f, this)
+            }
+            val callback = object : GnssStatus.Callback() {
+                override fun onSatelliteStatusChanged(status: GnssStatus) {
+                    var used = 0
+                    for (i in 0 until status.satelliteCount) {
+                        if (status.usedInFix(i)) used++
+                    }
+                    satellitesLocked = used
+                    runOnUiThread {
+                        binding.tvGpsSatellites.text = if (used > 0) {
+                            "$used LOCKED"
+                        } else {
+                            "SEARCHING..."
+                        }
+                    }
+                }
+            }
+            gnssCallback = callback
+            lm.registerGnssStatusCallback(callback, Handler(Looper.getMainLooper()))
+        }
+    }
+
+    private fun stopGpsUpdates() {
+        val lm = locationManager ?: return
+        runCatching {
+            lm.removeUpdates(this)
+            gnssCallback?.let { lm.unregisterGnssStatusCallback(it) }
+        }
+    }
+
+    override fun onLocationChanged(location: Location) {
+        val speedKmh = InputValidator.metersPerSecondToKmh(location.speed)
+        binding.tvSpeedDigital.text = speedKmh.toString()
+        binding.progressSpeedBar.progress = speedKmh.coerceIn(0, 240)
+
+        if (speedKmh > maxSpeedKmh) {
+            maxSpeedKmh = speedKmh
+            binding.tvMaxSpeed.text = "$maxSpeedKmh km/h"
+        }
+
+        if (location.hasAltitude()) {
+            binding.tvGpsAltitude.text = "${location.altitude.toInt()} m"
+        }
+        if (satellitesLocked == 0) {
+            binding.tvGpsSatellites.text = "GPS LOCKED"
+        }
+    }
+
+    // --- RALLY TIMER (SIMULTANEOUS COUNT UP & COUNT DOWN) ---
+    private fun setupRallyTimerControls() {
+        renderRallyTimer(0L)
+
+        binding.btnPresetTarget.setOnClickListener {
+            targetDurationMs = 5 * 60 * 1000L
+            val currentElapsed = if (isTimerRunning) {
+                accumulatedElapsedMs + (SystemClock.elapsedRealtime() - timerStartRealtimeMs)
+            } else {
+                accumulatedElapsedMs
+            }
+            renderRallyTimer(currentElapsed)
+        }
+
+        binding.btnCustomTarget.setOnClickListener {
+            showCustomTargetDialog()
+        }
+
+        binding.btnRallyStartPause.setOnClickListener {
+            if (isTimerRunning) {
+                accumulatedElapsedMs += SystemClock.elapsedRealtime() - timerStartRealtimeMs
+                isTimerRunning = false
+                timerHandler.removeCallbacks(timerTickRunnable)
+                binding.btnRallyStartPause.text = "START"
+            } else {
+                timerStartRealtimeMs = SystemClock.elapsedRealtime()
+                isTimerRunning = true
+                binding.btnRallyStartPause.text = "PAUSE"
+                timerHandler.post(timerTickRunnable)
+            }
+        }
+
+        binding.btnRallyLapSplit.setOnClickListener {
+            val currentElapsed = if (isTimerRunning) {
+                accumulatedElapsedMs + (SystemClock.elapsedRealtime() - timerStartRealtimeMs)
+            } else {
+                accumulatedElapsedMs
+            }
+            if (currentElapsed > 0L) {
+                lapCounter++
+                val upText = InputValidator.formatTimerMillis(currentElapsed)
+                val downText = InputValidator.formatTimerMillis(targetDurationMs - currentElapsed)
+                binding.tvLastSplitInfo.text = "Split #$lapCounter  |  Up: $upText  |  Rem: $downText"
+            }
+        }
+
+        binding.btnRallyReset.setOnClickListener {
+            isTimerRunning = false
+            timerHandler.removeCallbacks(timerTickRunnable)
+            accumulatedElapsedMs = 0L
+            lapCounter = 0
+            binding.btnRallyStartPause.text = "START / PAUSE"
+            binding.tvLastSplitInfo.text = "Split: --"
+            renderRallyTimer(0L)
+        }
+    }
+
+    private fun renderRallyTimer(elapsedMs: Long) {
+        binding.tvCountUpValue.text = InputValidator.formatTimerMillis(elapsedMs)
+        val remainingMs = targetDurationMs - elapsedMs
+        binding.tvCountDownValue.text = InputValidator.formatTimerMillis(remainingMs)
+
+        val downColor = if (remainingMs < 0L) {
+            ContextCompat.getColor(this, R.color.accent_blue)
+        } else {
+            ContextCompat.getColor(this, R.color.accent_amber)
+        }
+        binding.tvCountDownValue.setTextColor(downColor)
+    }
+
+    private fun showCustomTargetDialog() {
+        val currentMins = (targetDurationMs / 60_000L).toInt()
+        val currentSecs = ((targetDurationMs % 60_000L) / 1_000L).toInt()
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(36, 20, 36, 12)
+        }
+        val etMin = EditText(this).apply {
+            hint = "MM"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            gravity = Gravity.CENTER
+            textSize = 20f
+            setText(String.format(Locale.US, "%02d", currentMins))
+            layoutParams = LinearLayout.LayoutParams(140, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        val colon = TextView(this).apply {
+            text = "  :  "
+            textSize = 20f
+        }
+        val etSec = EditText(this).apply {
+            hint = "SS"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            gravity = Gravity.CENTER
+            textSize = 20f
+            setText(String.format(Locale.US, "%02d", currentSecs))
+            layoutParams = LinearLayout.LayoutParams(140, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        row.addView(etMin)
+        row.addView(colon)
+        row.addView(etSec)
+
+        AlertDialog.Builder(this)
+            .setTitle("Set Custom Stage Target (MM:SS)")
+            .setView(row)
+            .setPositiveButton("Apply") { _, _ ->
+                val mins = (etMin.text.toString().toIntOrNull() ?: 0).coerceIn(0, 999)
+                val secs = (etSec.text.toString().toIntOrNull() ?: 0).coerceIn(0, 59)
+                targetDurationMs = ((mins * 60L) + secs) * 1000L
+                val currentElapsed = if (isTimerRunning) {
+                    accumulatedElapsedMs + (SystemClock.elapsedRealtime() - timerStartRealtimeMs)
+                } else {
+                    accumulatedElapsedMs
+                }
+                renderRallyTimer(currentElapsed)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // --- LIVE VOLT METER ---
+    private fun setupVoltMeterControls() {
+        binding.cardVoltMeter.setOnClickListener {
+            showVoltageCalibrationDialog()
+        }
+    }
+
+    private fun refreshVoltageFromHardware() {
+        val sysfsPaths = listOf(
+            "/sys/class/power_supply/battery/voltage_now",
+            "/sys/class/power_supply/ac/voltage_now",
+            "/sys/class/power_supply/usb/voltage_now"
+        )
+        var rawReading = 0
+        for (path in sysfsPaths) {
+            val file = File(path)
+            if (file.exists() && file.canRead()) {
+                val parsed = runCatching { file.readText().trim().toIntOrNull() }.getOrNull()
+                if (parsed != null && parsed > 0) {
+                    rawReading = parsed
+                    break
+                }
+            }
+        }
+        if (rawReading == 0 && lastRawBatteryMv > 0) {
+            rawReading = lastRawBatteryMv
+        }
+        if (rawReading == 0) {
+            val batteryIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            rawReading = batteryIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+        }
+        if (rawReading > 0) {
+            lastRawBatteryMv = rawReading
+            updateVoltageUi(rawReading)
+        }
+    }
+
+    private fun updateVoltageUi(rawReading: Int) {
+        val volts = InputValidator.rawBatteryVoltageToVolts(rawReading, voltageOffsetVolts)
+        binding.tvBatteryVoltage.text = String.format(Locale.US, "%.1f V", volts)
+
+        val green = ContextCompat.getColor(this, R.color.accent_green)
+        val amber = ContextCompat.getColor(this, R.color.accent_amber)
+        val red = ContextCompat.getColor(this, R.color.accent_blue)
+
+        when {
+            volts in 13.5..14.9 -> {
+                binding.tvVoltageStatus.text = "CHARGING"
+                binding.tvVoltageStatus.setTextColor(green)
+            }
+            volts in 12.1..13.49 -> {
+                binding.tvVoltageStatus.text = "ACC / NORMAL"
+                binding.tvVoltageStatus.setTextColor(amber)
+            }
+            volts >= 15.0 -> {
+                binding.tvVoltageStatus.text = "OVER VOLTAGE"
+                binding.tvVoltageStatus.setTextColor(red)
+            }
+            else -> {
+                binding.tvVoltageStatus.text = "LOW / MCU"
+                binding.tvVoltageStatus.setTextColor(amber)
+            }
+        }
+    }
+
+    private fun showVoltageCalibrationDialog() {
+        val input = EditText(this).apply {
+            hint = "Calibration Offset in Volts (e.g. 0.0 or +9.8)"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+            setText(String.format(Locale.US, "%.2f", voltageOffsetVolts))
+            setPadding(40, 20, 40, 20)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Calibrate Volt Meter Offset")
+            .setMessage("Adjust offset (V) to match actual car battery voltage:")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                voltageOffsetVolts = input.text.toString().toDoubleOrNull() ?: 0.0
+                prefs.edit().putFloat("voltage_offset", voltageOffsetVolts.toFloat()).apply()
+                if (lastRawBatteryMv > 0) updateVoltageUi(lastRawBatteryMv)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // --- SERVICE HISTORY & CAR SETUP ---
     private fun setupServiceFilterToggle() {
         updateToggleVisuals()
         binding.btnFilterActive.setOnClickListener {
@@ -202,9 +600,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("End Service Cycle?")
             .setMessage("Move ${record.category} (${numberFormat.format(record.mileageKm)} km) to Service Log? It will no longer trigger reminders.")
             .setPositiveButton("Ended") { _, _ ->
-                lifecycleScope.launch {
-                    db.serviceDao().setEnded(record.id, true)
-                }
+                lifecycleScope.launch { db.serviceDao().setEnded(record.id, true) }
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -215,9 +611,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Send Back to Active?")
             .setMessage("Restore ${record.category} (${numberFormat.format(record.mileageKm)} km) to Active service tracking?")
             .setPositiveButton("Restore") { _, _ ->
-                lifecycleScope.launch {
-                    db.serviceDao().setEnded(record.id, false)
-                }
+                lifecycleScope.launch { db.serviceDao().setEnded(record.id, false) }
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -228,9 +622,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Permanently Delete Record?")
             .setMessage("Erase ${record.category} (${numberFormat.format(record.mileageKm)} km) from Service Log? This cannot be undone.")
             .setPositiveButton("Delete") { _, _ ->
-                lifecycleScope.launch {
-                    db.serviceDao().delete(record)
-                }
+                lifecycleScope.launch { db.serviceDao().delete(record) }
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -397,9 +789,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveUpdatedCorner(updatedProfile: CarSetupProfile) {
-        lifecycleScope.launch {
-            db.carSetupDao().insert(updatedProfile)
-        }
+        lifecycleScope.launch { db.carSetupDao().insert(updatedProfile) }
     }
 
     private fun showServiceDialog(existingRecord: ServiceRecord?) {

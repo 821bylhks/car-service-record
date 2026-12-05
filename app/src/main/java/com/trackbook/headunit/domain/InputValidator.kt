@@ -2,6 +2,8 @@ package com.trackbook.headunit.domain
 
 import com.trackbook.headunit.model.CornerSetup
 import com.trackbook.headunit.model.ServiceRecord
+import java.util.Locale
+import kotlin.math.abs
 
 sealed class ValidationResult {
     data object Valid : ValidationResult()
@@ -97,5 +99,31 @@ object InputValidator {
 
     fun findEarliestReminder(allRecords: List<ServiceRecord>): CategoryReminder? {
         return computeReminders(allRecords).firstOrNull()
+    }
+
+    fun metersPerSecondToKmh(speedMps: Float): Int {
+        if (speedMps <= 0f || speedMps.isNaN()) return 0
+        return (speedMps * 3.6f).toInt().coerceIn(0, 400)
+    }
+
+    fun formatTimerMillis(millis: Long): String {
+        val sign = if (millis < 0) "-" else ""
+        val absMs = abs(millis)
+        val totalTenths = absMs / 100L
+        val tenths = totalTenths % 10L
+        val totalSeconds = totalTenths / 10L
+        val seconds = totalSeconds % 60L
+        val minutes = totalSeconds / 60L
+        return String.format(Locale.US, "%s%02d:%02d.%d", sign, minutes, seconds, tenths)
+    }
+
+    fun rawBatteryVoltageToVolts(rawValue: Int, calibrationOffsetVolts: Double = 0.0): Double {
+        val baseVolts = when {
+            rawValue > 100_000 -> rawValue / 1_000_000.0 // microvolts
+            rawValue > 100 -> rawValue / 1_000.0         // millivolts (standard Android BatteryManager)
+            rawValue > 0 -> rawValue.toDouble()
+            else -> 0.0
+        }
+        return (baseVolts + calibrationOffsetVolts).coerceAtLeast(0.0)
     }
 }

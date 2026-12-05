@@ -1,3 +1,3 @@
-# Car Service & Setup — ZC33S v1.4 (Android 9 Head Unit)
+# Driver's BusyBox — ZC33S v1.5 (Android 9 Head Unit)
 
-Includes editable service records, Restore-to-Active from Service Log, bar pressure units, Spring Preload, Linked/Split damper checkbox, explicit corner edit labels, and auto-hiding of blank optional fields.
+All-in-one offline motorsport and vehicle utility suite for 9-inch Android head units: Service History & Archive, 4-Corner Car Setup (`bar` + Spring Preload + Linked/Split Damper), Maintenance Reminders, GPS Speedometer (`0–240 km/h`), Dual Rally Timer (Count Up + Count Down), and Live Battery Volt Meter.

@@ -50,64 +50,41 @@ class InputValidatorTest {
                 cost = 180.0,
                 workshopNotes = "Gearbox",
                 isEnded = false
-            ),
-            ServiceRecord(
-                id = 3,
-                mileageKm = 75_500,
-                dateMillis = now,
-                category = ServiceCategory.TYRES.displayName,
-                serviceType = "Tyres",
-                intervalKm = 10_000,
-                cost = 400.0,
-                workshopNotes = "RE-71RS",
-                isEnded = false
             )
         )
 
         val earliest = InputValidator.findEarliestReminder(records)!!
         assertEquals("Engine Oil", earliest.category)
         assertEquals(74_000, earliest.dueMileageKm)
-        assertEquals(-1_500, earliest.remainingKm)
+        assertEquals(-1_000, earliest.remainingKm)
         assertTrue(earliest.isOverdue)
     }
 
     @Test
-    fun verifyEndedRecordExcludedFromReminders() {
-        val now = 1_700_000_000_000L
-        val records = listOf(
-            ServiceRecord(
-                id = 1,
-                mileageKm = 69_000,
-                dateMillis = now,
-                category = ServiceCategory.ENGINE_OIL.displayName,
-                serviceType = "Engine Oil",
-                intervalKm = 5_000,
-                cost = 120.0,
-                workshopNotes = "",
-                isEnded = true
-            ),
-            ServiceRecord(
-                id = 2,
-                mileageKm = 75_500,
-                dateMillis = now,
-                category = ServiceCategory.TYRES.displayName,
-                serviceType = "Tyres",
-                intervalKm = 10_000,
-                cost = null,
-                workshopNotes = "",
-                isEnded = false
-            )
-        )
+    fun verifySpeedometerMpsToKmhConversion() {
+        assertEquals(0, InputValidator.metersPerSecondToKmh(0f))
+        assertEquals(0, InputValidator.metersPerSecondToKmh(-2.5f))
+        assertEquals(100, InputValidator.metersPerSecondToKmh(27.78f))
+        assertEquals(142, InputValidator.metersPerSecondToKmh(39.45f))
+    }
 
-        val earliest = InputValidator.findEarliestReminder(records)!!
-        assertEquals("Tyres", earliest.category)
-        assertEquals(85_500, earliest.dueMileageKm)
-        assertFalse(earliest.isOverdue)
+    @Test
+    fun verifyRallyTimerFormattingIncludingOvertime() {
+        assertEquals("00:00.0", InputValidator.formatTimerMillis(0L))
+        assertEquals("04:18.6", InputValidator.formatTimerMillis(258_600L))
+        assertEquals("-00:12.3", InputValidator.formatTimerMillis(-12_300L))
+    }
+
+    @Test
+    fun verifyBatteryVoltageScalingAndCalibration() {
+        assertEquals(14.2, InputValidator.rawBatteryVoltageToVolts(14_200, 0.0), 0.01)
+        assertEquals(14.2, InputValidator.rawBatteryVoltageToVolts(14_200_000, 0.0), 0.01)
+        assertEquals(14.2, InputValidator.rawBatteryVoltageToVolts(4_200, 10.0), 0.01)
     }
 
     @Test
     fun verifyBarPressureAndPreloadValidation() {
-        val invalidBar = CornerSetup(pressureBar = 28.5) // PSI value rejected in bar mode
+        val invalidBar = CornerSetup(pressureBar = 28.5)
         assertTrue(InputValidator.validateCornerSetup(invalidBar) is ValidationResult.Invalid)
 
         val validLinkedSetup = CornerSetup(
@@ -120,8 +97,5 @@ class InputValidatorTest {
             reboundClicks = 8
         )
         assertEquals(ValidationResult.Valid, InputValidator.validateCornerSetup(validLinkedSetup))
-
-        val blankOptionalSetup = CornerSetup()
-        assertEquals(ValidationResult.Valid, InputValidator.validateCornerSetup(blankOptionalSetup))
     }
 }

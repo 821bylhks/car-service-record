@@ -53,18 +53,15 @@ class DatabasePersistenceTest {
         )
         val insertedId = db.serviceDao().insert(record)
 
-        // End cycle -> Service Log
         db.serviceDao().setEnded(insertedId, true)
         val afterEnd = db.serviceDao().observeAllServices().first()
         assertTrue(afterEnd[0].isEnded)
         assertNull(afterEnd[0].cost)
 
-        // Restore back to Active
         db.serviceDao().setEnded(insertedId, false)
         val afterRestore = db.serviceDao().observeAllServices().first()
         assertFalse(afterRestore[0].isEnded)
 
-        // Permanent delete
         db.serviceDao().delete(afterRestore[0])
         assertEquals(0, db.serviceDao().observeAllServices().first().size)
     }
