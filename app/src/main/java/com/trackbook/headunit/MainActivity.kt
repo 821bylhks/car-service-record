@@ -17,6 +17,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -36,6 +37,7 @@ import com.trackbook.headunit.data.AppDatabase
 import com.trackbook.headunit.databinding.ActivityMainBinding
 import com.trackbook.headunit.databinding.ItemCornerCardBinding
 import com.trackbook.headunit.domain.InputValidator
+import com.trackbook.headunit.domain.SwcTimerAction
 import com.trackbook.headunit.domain.ValidationResult
 import com.trackbook.headunit.model.CarSetupProfile
 import com.trackbook.headunit.model.CornerSetup
@@ -65,19 +67,24 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var loadedSetups: List<CarSetupProfile> = emptyList()
     private var allServiceRecords: List<ServiceRecord> = emptyList()
     private var showingServiceLogArchive: Boolean = false
+    private var currentTab: MainTab = MainTab.SERVICE
 
+    // GPS Speedometer state
     private var locationManager: LocationManager? = null
     private var gnssCallback: GnssStatus.Callback? = null
     private var maxSpeedKmh: Int = 0
     private var satellitesLocked: Int = 0
 
+    // Rally Timer state (simultaneous Count Up & Count Down + SWC Steering Wheel Control)
     private val timerHandler = Handler(Looper.getMainLooper())
     private var isTimerRunning: Boolean = false
     private var timerStartRealtimeMs: Long = 0L
     private var accumulatedElapsedMs: Long = 0L
     private var targetDurationMs: Long = 5 * 60 * 1000L
     private var lapCounter: Int = 0
+    private var swcTimerControlEnabled: Boolean = true
 
+    // Live Volt Meter state
     private val prefs by lazy { getSharedPreferences("drivers_busybox_prefs", Context.MODE_PRIVATE) }
     private var voltageOffsetVolts: Double = 0.0
     private var lastRawBatteryMv: Int = 0
@@ -129,6 +136,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         db = AppDatabase.getInstance(this)
         locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         voltageOffsetVolts = prefs.getFloat("voltage_offset", 0.0f).toDouble()
+        swcTimerControlEnabled = prefs.getBoolean("swc_timer_enabled", true)
 
         setupRecyclerViews()
         setupNavigation()
@@ -164,6 +172,38 @@ class MainActivity : AppCompatActivity(), LocationListener {
         timerHandler.removeCallbacks(timerTickRunnable)
     }
 
+    // Intercept ZC33S steering wheel VOL+ / VOL- when Rally Timer tab is active
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val action = InputValidator.mapSwcKeyToTimerAction(
+            keyCode = keyCode,
+            isRallyTabActive = currentTab == MainTab.RALLY_TIMER,
+            isSwcControlEnabled = swcTimerControlEnabled
+        )
+        if (action != SwcTimerAction.NONE) {
+            if (event?.repeatCount == 0) {
+                when (action) {
+                    SwcTimerAction.START_PAUSE -> toggleRallyTimerStartPause()
+                    SwcTimerAction.LAP_SPLIT -> recordRallyLapSplit()
+                    SwcTimerAction.NONE -> Unit
+                }
+            }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        val action = InputValidator.mapSwcKeyToTimerAction(
+            keyCode = keyCode,
+            isRallyTabActive = currentTab == MainTab.RALLY_TIMER,
+            isSwcControlEnabled = swcTimerControlEnabled
+        )
+        if (action != SwcTimerAction.NONE) {
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
     private fun setupRecyclerViews() {
         binding.rvServiceRecords.apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
@@ -186,6 +226,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun selectTab(tab: MainTab) {
+        currentTab = tab
         val activeColor = ContextCompat.getColor(this, R.color.accent_blue)
         val inactiveColor = ContextCompat.getColor(this, R.color.text_secondary)
         val activeBg = ContextCompat.getColor(this, R.color.accent_blue_glow)
@@ -211,6 +252,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    // --- SPEEDOMETER ---
     private fun setupSpeedometerControls() {
         binding.btnResetMaxSpeed.setOnClickListener {
             maxSpeedKmh = 0
@@ -291,8 +333,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    // --- RALLY TIMER (SIMULTANEOUS COUNT UP & COUNT DOWN + STEERING WHEEL VOL+/VOL-) ---
     private fun setupRallyTimerControls() {
         renderRallyTimer(0L)
+        updateSwcBadgeUi()
+
+        binding.btnSwcToggle.setOnClickListener {
+            swcTimerControlEnabled = !swcTimerControlEnabled
+            prefs.edit().putBoolean("swc_timer_enabled", swcTimerControlEnabled).apply()
+            updateSwcBadgeUi()
+        }
 
         binding.btnPresetTarget.setOnClickListener {
             targetDurationMs = 5 * 60 * 1000L
@@ -309,31 +359,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         binding.btnRallyStartPause.setOnClickListener {
-            if (isTimerRunning) {
-                accumulatedElapsedMs += SystemClock.elapsedRealtime() - timerStartRealtimeMs
-                isTimerRunning = false
-                timerHandler.removeCallbacks(timerTickRunnable)
-                binding.btnRallyStartPause.text = "START"
-            } else {
-                timerStartRealtimeMs = SystemClock.elapsedRealtime()
-                isTimerRunning = true
-                binding.btnRallyStartPause.text = "PAUSE"
-                timerHandler.post(timerTickRunnable)
-            }
+            toggleRallyTimerStartPause()
         }
 
         binding.btnRallyLapSplit.setOnClickListener {
-            val currentElapsed = if (isTimerRunning) {
-                accumulatedElapsedMs + (SystemClock.elapsedRealtime() - timerStartRealtimeMs)
-            } else {
-                accumulatedElapsedMs
-            }
-            if (currentElapsed > 0L) {
-                lapCounter++
-                val upText = InputValidator.formatTimerMillis(currentElapsed)
-                val downText = InputValidator.formatTimerMillis(targetDurationMs - currentElapsed)
-                binding.tvLastSplitInfo.text = "Split #$lapCounter  |  Up: $upText  |  Rem: $downText"
-            }
+            recordRallyLapSplit()
         }
 
         binding.btnRallyReset.setOnClickListener {
@@ -344,6 +374,46 @@ class MainActivity : AppCompatActivity(), LocationListener {
             binding.btnRallyStartPause.text = "START / PAUSE"
             binding.tvLastSplitInfo.text = "Split: --"
             renderRallyTimer(0L)
+        }
+    }
+
+    private fun updateSwcBadgeUi() {
+        val green = ContextCompat.getColor(this, R.color.accent_green)
+        val muted = ContextCompat.getColor(this, R.color.text_secondary)
+        if (swcTimerControlEnabled) {
+            binding.btnSwcToggle.text = "SWC VOL+/−: ON"
+            binding.btnSwcToggle.setTextColor(green)
+        } else {
+            binding.btnSwcToggle.text = "SWC VOL+/−: OFF"
+            binding.btnSwcToggle.setTextColor(muted)
+        }
+    }
+
+    private fun toggleRallyTimerStartPause() {
+        if (isTimerRunning) {
+            accumulatedElapsedMs += SystemClock.elapsedRealtime() - timerStartRealtimeMs
+            isTimerRunning = false
+            timerHandler.removeCallbacks(timerTickRunnable)
+            binding.btnRallyStartPause.text = "START"
+        } else {
+            timerStartRealtimeMs = SystemClock.elapsedRealtime()
+            isTimerRunning = true
+            binding.btnRallyStartPause.text = "PAUSE"
+            timerHandler.post(timerTickRunnable)
+        }
+    }
+
+    private fun recordRallyLapSplit() {
+        val currentElapsed = if (isTimerRunning) {
+            accumulatedElapsedMs + (SystemClock.elapsedRealtime() - timerStartRealtimeMs)
+        } else {
+            accumulatedElapsedMs
+        }
+        if (currentElapsed > 0L) {
+            lapCounter++
+            val upText = InputValidator.formatTimerMillis(currentElapsed)
+            val downText = InputValidator.formatTimerMillis(targetDurationMs - currentElapsed)
+            binding.tvLastSplitInfo.text = "Split #$lapCounter  |  Up: $upText  |  Rem: $downText"
         }
     }
 
@@ -411,6 +481,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             .show()
     }
 
+    // --- LIVE VOLT METER ---
     private fun setupVoltMeterControls() {
         binding.cardVoltMeter.setOnClickListener {
             showVoltageCalibrationDialog()
@@ -495,6 +566,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             .show()
     }
 
+    // --- SERVICE HISTORY & CAR SETUP ---
     private fun setupServiceFilterToggle() {
         updateToggleVisuals()
         binding.btnFilterActive.setOnClickListener {

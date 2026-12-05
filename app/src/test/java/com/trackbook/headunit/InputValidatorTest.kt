@@ -1,6 +1,8 @@
 package com.trackbook.headunit
 
+import android.view.KeyEvent
 import com.trackbook.headunit.domain.InputValidator
+import com.trackbook.headunit.domain.SwcTimerAction
 import com.trackbook.headunit.domain.ValidationResult
 import com.trackbook.headunit.model.CornerSetup
 import com.trackbook.headunit.model.ServiceCategory
@@ -90,6 +92,43 @@ class InputValidatorTest {
         assertEquals(14.2, InputValidator.rawBatteryVoltageToVolts(14_200, 0.0), 0.01)
         assertEquals(14.2, InputValidator.rawBatteryVoltageToVolts(14_200_000, 0.0), 0.01)
         assertEquals(14.2, InputValidator.rawBatteryVoltageToVolts(4_200, 10.0), 0.01)
+    }
+
+    @Test
+    fun verifySwcVolumeKeyMappingForRallyTimer() {
+        assertEquals(
+            SwcTimerAction.START_PAUSE,
+            InputValidator.mapSwcKeyToTimerAction(
+                keyCode = KeyEvent.KEYCODE_VOLUME_UP,
+                isRallyTabActive = true,
+                isSwcControlEnabled = true
+            )
+        )
+        assertEquals(
+            SwcTimerAction.LAP_SPLIT,
+            InputValidator.mapSwcKeyToTimerAction(
+                keyCode = KeyEvent.KEYCODE_VOLUME_DOWN,
+                isRallyTabActive = true,
+                isSwcControlEnabled = true
+            )
+        )
+        // Must not intercept volume when on another tab or when disabled
+        assertEquals(
+            SwcTimerAction.NONE,
+            InputValidator.mapSwcKeyToTimerAction(
+                keyCode = KeyEvent.KEYCODE_VOLUME_UP,
+                isRallyTabActive = false,
+                isSwcControlEnabled = true
+            )
+        )
+        assertEquals(
+            SwcTimerAction.NONE,
+            InputValidator.mapSwcKeyToTimerAction(
+                keyCode = KeyEvent.KEYCODE_VOLUME_DOWN,
+                isRallyTabActive = true,
+                isSwcControlEnabled = false
+            )
+        )
     }
 
     @Test

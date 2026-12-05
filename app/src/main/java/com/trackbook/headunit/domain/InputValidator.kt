@@ -1,5 +1,6 @@
 package com.trackbook.headunit.domain
 
+import android.view.KeyEvent
 import com.trackbook.headunit.model.CornerSetup
 import com.trackbook.headunit.model.ServiceRecord
 import java.util.Locale
@@ -8,6 +9,12 @@ import kotlin.math.abs
 sealed class ValidationResult {
     data object Valid : ValidationResult()
     data class Invalid(val reason: String) : ValidationResult()
+}
+
+enum class SwcTimerAction {
+    START_PAUSE,
+    LAP_SPLIT,
+    NONE
 }
 
 data class CategoryReminder(
@@ -125,5 +132,18 @@ object InputValidator {
             else -> 0.0
         }
         return (baseVolts + calibrationOffsetVolts).coerceAtLeast(0.0)
+    }
+
+    fun mapSwcKeyToTimerAction(
+        keyCode: Int,
+        isRallyTabActive: Boolean,
+        isSwcControlEnabled: Boolean
+    ): SwcTimerAction {
+        if (!isRallyTabActive || !isSwcControlEnabled) return SwcTimerAction.NONE
+        return when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> SwcTimerAction.START_PAUSE
+            KeyEvent.KEYCODE_VOLUME_DOWN -> SwcTimerAction.LAP_SPLIT
+            else -> SwcTimerAction.NONE
+        }
     }
 }

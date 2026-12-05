@@ -632,7 +632,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- VIEW 5: RALLY TIMER (SIMULTANEOUS COUNT UP & COUNT DOWN) -->
+        <!-- VIEW 5: RALLY TIMER (SIMULTANEOUS COUNT UP & COUNT DOWN + SWC VOL+/VOL-) -->
         <LinearLayout
             android:id="@+id/layoutRallyTimer"
             android:layout_width="match_parent"
@@ -654,6 +654,21 @@
                     android:textColor="@color/text_primary"
                     android:textSize="18sp"
                     android:textStyle="bold" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSwcToggle"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="10dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="SWC VOL+/−: ON"
+                    android:textColor="@color/accent_green"
+                    android:textSize="11sp"
+                    app:cornerRadius="8dp"
+                    app:strokeColor="@color/stroke_card" />
 
                 <TextView
                     android:id="@+id/tvLastSplitInfo"
@@ -793,7 +808,7 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- BOTTOM CONTROLS: START / PAUSE | LAP / SPLIT | RESET -->
+            <!-- BOTTOM CONTROLS: START / PAUSE (VOL+) | LAP / SPLIT (VOL-) | RESET -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="52dp"
