@@ -129,6 +129,60 @@
             android:layout_height="0dp"
             android:layout_weight="1" />
 
+        <!-- ENGINE RUNTIME + LIVE CLOCK CARD -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/cardEngineRuntime"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            app:cardBackgroundColor="@color/bg_card"
+            app:cardCornerRadius="8dp"
+            app:strokeColor="@color/accent_blue"
+            app:strokeWidth="1.2dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="7dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="ENGINE RUNTIME"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="9sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvSidebarClock"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="--:--"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="9.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvEngineRuntime"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:text="00:00:00"
+                    android:textColor="@color/text_primary"
+                    android:textSize="16.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
         <!-- LIVE BATTERY VOLT METER CARD -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardVoltMeter"
@@ -175,7 +229,7 @@
                         android:id="@+id/tvVoltageStatus"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="READING"
+                        android:text="HCT SCAN"
                         android:textColor="@color/accent_green"
                         android:textSize="9.5sp"
                         android:textStyle="bold" />
@@ -435,7 +489,7 @@
             </FrameLayout>
         </LinearLayout>
 
-        <!-- VIEW 4: SPEEDOMETER (2X LARGE DIGITAL DISPLAY) -->
+        <!-- VIEW 4: SPEEDOMETER (2X LARGE DIGITAL DISPLAY, CLEAN 240 SCALE) -->
         <LinearLayout
             android:id="@+id/layoutSpeedometer"
             android:layout_width="match_parent"
@@ -487,7 +541,7 @@
                 style="?android:attr/progressBarStyleHorizontal"
                 android:layout_width="match_parent"
                 android:layout_height="20dp"
-                android:layout_marginHorizontal="12dp"
+                android:layout_marginHorizontal="16dp"
                 android:max="240"
                 android:progress="0"
                 android:progressBackgroundTint="@color/bg_card"
@@ -632,7 +686,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- VIEW 5: RALLY TIMER (SIMULTANEOUS COUNT UP & COUNT DOWN + MARKERS + SWC VOL+/VOL-) -->
+        <!-- VIEW 5: RALLY TIMER (DEFAULT 10:00 + MARKERS + HCT NATIVE SWC VOL+/VOL-) -->
         <LinearLayout
             android:id="@+id/layoutRallyTimer"
             android:layout_width="match_parent"
@@ -658,13 +712,47 @@
                     android:id="@+id/tvLastSplitInfo"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="10dp"
+                    android:layout_marginHorizontal="8dp"
                     android:layout_weight="1"
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="Marker: --"
                     android:textColor="@color/text_secondary"
-                    android:textSize="11.5sp" />
+                    android:textSize="11sp" />
+
+                <com.google.android.material.card.MaterialCardView
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    app:cardBackgroundColor="@color/accent_blue"
+                    app:cardCornerRadius="8dp"
+                    app:strokeWidth="0dp">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="match_parent"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="10dp">
+
+                        <TextView
+                            android:id="@+id/tvRallySpeedValue"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="0"
+                            android:textColor="@color/text_primary"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:text="km/h"
+                            android:textColor="@color/text_primary"
+                            android:textSize="10.5sp" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnViewMarkers"
@@ -736,7 +824,7 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- BOTTOM CARD: STAGE TARGET (COUNT DOWN) + 1 PRESET + RUNTIME CUSTOM -->
+            <!-- BOTTOM CARD: STAGE TARGET (COUNT DOWN) + 10:00 PRESET + RUNTIME CUSTOM -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
@@ -775,7 +863,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:gravity="center"
-                            android:text="05:00.0"
+                            android:text="10:00.0"
                             android:textColor="@color/accent_amber"
                             android:textSize="62sp"
                             android:textStyle="bold" />
@@ -802,7 +890,7 @@
                             android:layout_marginTop="4dp"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
-                            android:text="05:00"
+                            android:text="10:00"
                             android:textColor="@color/text_primary"
                             android:textSize="13sp"
                             app:cornerRadius="8dp"

@@ -26,7 +26,7 @@ class SpeedScaleView @JvmOverloads constructor(
 
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ContextCompat.getColor(context, R.color.text_secondary)
-        textSize = 24f
+        textSize = 23f
         textAlign = Paint.Align.CENTER
     }
 
@@ -34,7 +34,7 @@ class SpeedScaleView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val padHorizontal = 24f
+        val padHorizontal = 28f
         val usableWidth = width - (padHorizontal * 2f)
         if (usableWidth <= 0f) return
 
@@ -45,8 +45,7 @@ class SpeedScaleView @JvmOverloads constructor(
 
             if (isMajor) {
                 canvas.drawLine(x, 0f, x, 18f, majorTickPaint)
-                val label = if (speed == maxSpeedKmh) "240 km/h" else speed.toString()
-                canvas.drawText(label, x, 44f, labelPaint)
+                canvas.drawText(speed.toString(), x, 42f, labelPaint)
             } else {
                 canvas.drawLine(x, 0f, x, 10f, minorTickPaint)
             }

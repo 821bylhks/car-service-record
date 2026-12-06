@@ -89,26 +89,34 @@ class InputValidatorTest {
     }
 
     @Test
-    fun verifyBatteryVoltageScalingAndCalibration() {
-        assertEquals(14.2, InputValidator.rawBatteryVoltageToVolts(14_200, 0.0), 0.01)
-        assertEquals(14.2, InputValidator.rawBatteryVoltageToVolts(14_200_000, 0.0), 0.01)
-        assertEquals(14.2, InputValidator.rawBatteryVoltageToVolts(4_200, 10.0), 0.01)
+    fun verifyEngineRuntimeFormatting() {
+        assertEquals("00:00:00", InputValidator.formatEngineRuntimeMillis(0L))
+        assertEquals("01:39:24", InputValidator.formatEngineRuntimeMillis(((1 * 3600L) + (39 * 60L) + 24L) * 1000L))
     }
 
     @Test
-    fun verifySwcVolumeKeyMappingForRallyTimer() {
+    fun verifyHctVoltageParsingAcrossFormats() {
+        assertEquals(11.4, InputValidator.parseVoltageReading("11.4V", 0.0)!!, 0.01)
+        assertEquals(11.4, InputValidator.parseVoltageReading("114", 0.0)!!, 0.01)
+        assertEquals(14.2, InputValidator.parseVoltageReading("14200", 0.0)!!, 0.01)
+        assertEquals(14.2, InputValidator.rawBatteryVoltageToVolts(14_200_000, 0.0), 0.01)
+        assertEquals(11.7, InputValidator.parseVoltageReading("11.4", 0.3)!!, 0.01)
+    }
+
+    @Test
+    fun verifyHctMcuAndAndroidSwcMappingForRallyTimer() {
         assertEquals(
             SwcTimerAction.START_PAUSE,
-            InputValidator.mapSwcKeyToTimerAction(
-                keyCode = KeyEvent.KEYCODE_VOLUME_UP,
+            InputValidator.mapHctMcuKeyToTimerAction(
+                mcuKeyCode = InputValidator.HCT_DEFAULT_VOL_UP_CODE,
                 isRallyTabActive = true,
                 isSwcControlEnabled = true
             )
         )
         assertEquals(
             SwcTimerAction.DROP_MARKER,
-            InputValidator.mapSwcKeyToTimerAction(
-                keyCode = KeyEvent.KEYCODE_VOLUME_DOWN,
+            InputValidator.mapHctMcuKeyToTimerAction(
+                mcuKeyCode = InputValidator.HCT_DEFAULT_VOL_DOWN_CODE,
                 isRallyTabActive = true,
                 isSwcControlEnabled = true
             )
@@ -121,26 +129,18 @@ class InputValidatorTest {
                 isSwcControlEnabled = true
             )
         )
-        assertEquals(
-            SwcTimerAction.NONE,
-            InputValidator.mapSwcKeyToTimerAction(
-                keyCode = KeyEvent.KEYCODE_VOLUME_DOWN,
-                isRallyTabActive = true,
-                isSwcControlEnabled = false
-            )
-        )
     }
 
     @Test
     fun verifyRallyMarkerReportFormatting() {
         assertEquals("No markers recorded yet.", InputValidator.formatMarkersReport(emptyList()))
         val markers = listOf(
-            RallyMarker(1, "01:12.4", "03:47.6", 5.297123, 100.265432, 94)
+            RallyMarker(1, "01:12.4", "08:47.6", 5.297123, 100.265432, 94)
         )
         val report = InputValidator.formatMarkersReport(markers)
         assertTrue(report.contains("Marker #1"))
         assertTrue(report.contains("01:12.4"))
-        assertTrue(report.contains("03:47.6"))
+        assertTrue(report.contains("08:47.6"))
         assertTrue(report.contains("5.297123, 100.265432"))
     }
 

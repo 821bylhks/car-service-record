@@ -29,6 +29,10 @@ data class CategoryReminder(
 
 object InputValidator {
 
+    // Standard HCT (Microntek / HCTGQ_HCT) MCU IR/SWC keyCodes for VOL+ and VOL-
+    const val HCT_DEFAULT_VOL_UP_CODE = 19
+    const val HCT_DEFAULT_VOL_DOWN_CODE = 20
+
     fun validateServiceEntry(
         mileageKm: Int,
         previousMaxMileage: Int?,
@@ -125,25 +129,72 @@ object InputValidator {
         return String.format(Locale.US, "%s%02d:%02d.%d", sign, minutes, seconds, tenths)
     }
 
-    fun rawBatteryVoltageToVolts(rawValue: Int, calibrationOffsetVolts: Double = 0.0): Double {
+    fun formatEngineRuntimeMillis(millis: Long): String {
+        val safeMs = millis.coerceAtLeast(0L)
+        val totalSeconds = safeMs / 1000L
+        val seconds = totalSeconds % 60L
+        val totalMinutes = totalSeconds / 60L
+        val minutes = totalMinutes % 60L
+        val hours = totalMinutes / 60L
+        return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
+    }
+
+    fun parseVoltageReading(raw: String?, calibrationOffsetVolts: Double = 0.0): Double? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw.trim().replace("V", "", ignoreCase = true).trim()
+        val numeric = cleaned.toDoubleOrNull() ?: return null
+        if (numeric <= 0.0) return null
+
         val baseVolts = when {
-            rawValue > 100_000 -> rawValue / 1_000_000.0
-            rawValue > 100 -> rawValue / 1_000.0
-            rawValue > 0 -> rawValue.toDouble()
-            else -> 0.0
+            numeric > 100_000.0 -> numeric / 1_000_000.0 // microvolts
+            numeric > 500.0 -> numeric / 1_000.0         // millivolts
+            numeric > 45.0 -> numeric / 10.0             // decivolts (e.g. "114" -> 11.4V on HCT)
+            else -> numeric                              // already in Volts (e.g. 11.4 or 14.2)
         }
-        return (baseVolts + calibrationOffsetVolts).coerceAtLeast(0.0)
+        val calibrated = (baseVolts + calibrationOffsetVolts).coerceAtLeast(0.0)
+        return if (calibrated in 5.0..24.0) calibrated else null
+    }
+
+    fun rawBatteryVoltageToVolts(rawValue: Int, calibrationOffsetVolts: Double = 0.0): Double {
+        return parseVoltageReading(rawValue.toString(), calibrationOffsetVolts) ?: 0.0
     }
 
     fun mapSwcKeyToTimerAction(
         keyCode: Int,
         isRallyTabActive: Boolean,
-        isSwcControlEnabled: Boolean
+        isSwcControlEnabled: Boolean,
+        learnedStartCode: Int = HCT_DEFAULT_VOL_UP_CODE,
+        learnedMarkerCode: Int = HCT_DEFAULT_VOL_DOWN_CODE
     ): SwcTimerAction {
         if (!isRallyTabActive || !isSwcControlEnabled) return SwcTimerAction.NONE
         return when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP,
+            learnedStartCode -> SwcTimerAction.START_PAUSE
+
+            KeyEvent.KEYCODE_VOLUME_DOWN,
+            learnedMarkerCode -> SwcTimerAction.DROP_MARKER
+
+            else -> SwcTimerAction.NONE
+        }
+    }
+
+    fun mapHctMcuKeyToTimerAction(
+        mcuKeyCode: Int,
+        isRallyTabActive: Boolean,
+        isSwcControlEnabled: Boolean,
+        learnedStartCode: Int = HCT_DEFAULT_VOL_UP_CODE,
+        learnedMarkerCode: Int = HCT_DEFAULT_VOL_DOWN_CODE
+    ): SwcTimerAction {
+        if (!isRallyTabActive || !isSwcControlEnabled) return SwcTimerAction.NONE
+        return when (mcuKeyCode) {
+            learnedStartCode,
+            HCT_DEFAULT_VOL_UP_CODE,
             KeyEvent.KEYCODE_VOLUME_UP -> SwcTimerAction.START_PAUSE
+
+            learnedMarkerCode,
+            HCT_DEFAULT_VOL_DOWN_CODE,
             KeyEvent.KEYCODE_VOLUME_DOWN -> SwcTimerAction.DROP_MARKER
+
             else -> SwcTimerAction.NONE
         }
     }

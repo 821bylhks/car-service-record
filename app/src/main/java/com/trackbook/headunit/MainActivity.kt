@@ -1,6 +1,7 @@
 package com.trackbook.headunit
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -11,10 +12,12 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
@@ -48,6 +51,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
@@ -78,19 +83,23 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var satellitesLocked: Int = 0
     private var lastKnownLocation: Location? = null
 
-    // Rally Timer state (simultaneous Count Up & Count Down + Markers + SWC VOL+/VOL-)
+    // Rally Timer state (Default 10:00 + Markers + HCT Native SWC Broadcast Receiver)
     private val timerHandler = Handler(Looper.getMainLooper())
     private var isTimerRunning: Boolean = false
     private var timerStartRealtimeMs: Long = 0L
     private var accumulatedElapsedMs: Long = 0L
-    private var targetDurationMs: Long = 5 * 60 * 1000L
+    private var targetDurationMs: Long = 10 * 60 * 1000L // Default 10:00
     private val recordedMarkers = mutableListOf<RallyMarker>()
     private var swcTimerControlEnabled: Boolean = true
+    private var learnedStartMcuCode: Int = InputValidator.HCT_DEFAULT_VOL_UP_CODE
+    private var learnedMarkerMcuCode: Int = InputValidator.HCT_DEFAULT_VOL_DOWN_CODE
+    private var learningTargetSlot: Int = 0 // 0 = none, 1 = learning Start/Pause, 2 = learning Marker
 
-    // Live Volt Meter state
+    // Live Volt Meter state (Eonon QCM6125 HCTGQ_HCT Multi-Source Reader)
     private val prefs by lazy { getSharedPreferences("drivers_busybox_prefs", Context.MODE_PRIVATE) }
     private var voltageOffsetVolts: Double = 0.0
-    private var lastRawBatteryMv: Int = 0
+    private var lastDetectedRawVoltage: String? = null
+    private var lastDetectedVoltageSource: String = "Scanning HCT..."
 
     private val locationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -104,12 +113,34 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    private val batteryReceiver = object : BroadcastReceiver() {
+    // Multi-channel receiver for Eonon HCT (Microntek) voltage broadcasts + native SWC irkeyDown
+    private val hctHardwareReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val rawMv = intent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
-            if (rawMv > 0) {
-                lastRawBatteryMv = rawMv
-                updateVoltageUi(rawMv)
+            val action = intent?.action ?: return
+
+            // 1. HCT Native Steering Wheel Control Broadcasts (com.microntek.irkeyDown)
+            if (action.contains("irkey", ignoreCase = true) ||
+                action.contains("KEY_DOWN", ignoreCase = true) ||
+                action.contains("swc", ignoreCase = true)
+            ) {
+                val mcuCode = extractMcuKeyCode(intent)
+                if (mcuCode > 0) {
+                    handleIncomingMcuKeyCode(mcuCode)
+                }
+                return
+            }
+
+            // 2. HCT Voltage & Battery Broadcasts
+            if (action == Intent.ACTION_BATTERY_CHANGED) {
+                val rawMv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)
+                if (rawMv > 1000) {
+                    applyDetectedVoltage(rawMv.toString(), "BatteryManager")
+                }
+            } else {
+                val voltageStr = extractVoltageFromIntent(intent)
+                if (voltageStr != null) {
+                    applyDetectedVoltage(voltageStr, "Broadcast:$action")
+                }
             }
         }
     }
@@ -124,10 +155,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    private val sidebarClockFormat = SimpleDateFormat("hh:mm a", Locale.getDefault())
+
+    private val engineRuntimeRunnable = object : Runnable {
+        override fun run() {
+            val uptimeMs = SystemClock.elapsedRealtime()
+            binding.tvEngineRuntime.text = InputValidator.formatEngineRuntimeMillis(uptimeMs)
+            binding.tvSidebarClock.text = sidebarClockFormat.format(Date())
+            timerHandler.postDelayed(this, 1_000L)
+        }
+    }
+
     private val voltagePollRunnable = object : Runnable {
         override fun run() {
-            refreshVoltageFromHardware()
-            timerHandler.postDelayed(this, 2_000L)
+            refreshVoltageFromHctHardware()
+            timerHandler.postDelayed(this, 1_500L)
         }
     }
 
@@ -140,6 +182,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         voltageOffsetVolts = prefs.getFloat("voltage_offset", 0.0f).toDouble()
         swcTimerControlEnabled = prefs.getBoolean("swc_timer_enabled", true)
+        learnedStartMcuCode = prefs.getInt("learned_start_mcu_code", InputValidator.HCT_DEFAULT_VOL_UP_CODE)
+        learnedMarkerMcuCode = prefs.getInt("learned_marker_mcu_code", InputValidator.HCT_DEFAULT_VOL_DOWN_CODE)
 
         setupRecyclerViews()
         setupNavigation()
@@ -155,17 +199,41 @@ class MainActivity : AppCompatActivity(), LocationListener {
         binding.btnLogNewSetup.setOnClickListener { cloneOrCreateSetup() }
     }
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     override fun onResume() {
         super.onResume()
-        registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        refreshVoltageFromHardware()
-        timerHandler.postDelayed(voltagePollRunnable, 2_000L)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            // Eonon HCT (Microntek) native SWC actions
+            addAction("com.microntek.irkeyDown")
+            addAction("com.microntek.irkeyUp")
+            addAction("com.hct.KEY_DOWN")
+            addAction("com.microntek.swc")
+            // Eonon HCT native voltage / MCU status actions
+            addAction("com.microntek.voltage")
+            addAction("com.microntek.battery")
+            addAction("com.microntek.bootcheck")
+            addAction("com.microntek.sync")
+            addAction("com.hct.VOLTAGE_CHANGE")
+            addAction("com.hct.car.voltage")
+            addAction("android.intent.action.BATTERY_VOLTAGE")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(hctHardwareReceiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            registerReceiver(hctHardwareReceiver, filter)
+        }
+
+        refreshVoltageFromHctHardware()
+        timerHandler.post(engineRuntimeRunnable)
+        timerHandler.postDelayed(voltagePollRunnable, 1_500L)
         ensureLocationPermissionAndStart()
     }
 
     override fun onPause() {
         super.onPause()
-        runCatching { unregisterReceiver(batteryReceiver) }
+        runCatching { unregisterReceiver(hctHardwareReceiver) }
+        timerHandler.removeCallbacks(engineRuntimeRunnable)
         timerHandler.removeCallbacks(voltagePollRunnable)
         stopGpsUpdates()
     }
@@ -175,12 +243,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
         timerHandler.removeCallbacks(timerTickRunnable)
     }
 
-    // Intercept ZC33S steering wheel VOL+ / VOL- when Rally Timer tab is active
+    // Standard Android KeyEvent fallback (for Bluetooth remotes or non-MCU keys)
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (currentTab == MainTab.RALLY_TIMER && learningTargetSlot != 0 && event?.repeatCount == 0) {
+            saveLearnedMcuCode(keyCode)
+            return true
+        }
         val action = InputValidator.mapSwcKeyToTimerAction(
             keyCode = keyCode,
             isRallyTabActive = currentTab == MainTab.RALLY_TIMER,
-            isSwcControlEnabled = swcTimerControlEnabled
+            isSwcControlEnabled = swcTimerControlEnabled,
+            learnedStartCode = learnedStartMcuCode,
+            learnedMarkerCode = learnedMarkerMcuCode
         )
         if (action != SwcTimerAction.NONE) {
             if (event?.repeatCount == 0) {
@@ -199,12 +273,65 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val action = InputValidator.mapSwcKeyToTimerAction(
             keyCode = keyCode,
             isRallyTabActive = currentTab == MainTab.RALLY_TIMER,
-            isSwcControlEnabled = swcTimerControlEnabled
+            isSwcControlEnabled = swcTimerControlEnabled,
+            learnedStartCode = learnedStartMcuCode,
+            learnedMarkerCode = learnedMarkerMcuCode
         )
         if (action != SwcTimerAction.NONE) {
             return true
         }
         return super.onKeyUp(keyCode, event)
+    }
+
+    private fun extractMcuKeyCode(intent: Intent): Int {
+        val extras = intent.extras ?: return -1
+        val candidateKeys = listOf("keyCode", "keycode", "key", "code", "irkey", "data")
+        for (k in candidateKeys) {
+            if (extras.containsKey(k)) {
+                val v = extras.get(k)
+                when (v) {
+                    is Int -> if (v > 0) return v
+                    is String -> v.toIntOrNull()?.let { if (it > 0) return it }
+                }
+            }
+        }
+        return -1
+    }
+
+    private fun handleIncomingMcuKeyCode(mcuCode: Int) {
+        if (currentTab != MainTab.RALLY_TIMER) return
+
+        if (learningTargetSlot != 0) {
+            saveLearnedMcuCode(mcuCode)
+            return
+        }
+
+        val action = InputValidator.mapHctMcuKeyToTimerAction(
+            mcuKeyCode = mcuCode,
+            isRallyTabActive = true,
+            isSwcControlEnabled = swcTimerControlEnabled,
+            learnedStartCode = learnedStartMcuCode,
+            learnedMarkerCode = learnedMarkerMcuCode
+        )
+        when (action) {
+            SwcTimerAction.START_PAUSE -> toggleRallyTimerStartPause()
+            SwcTimerAction.DROP_MARKER -> recordRallyMarker()
+            SwcTimerAction.NONE -> Unit
+        }
+    }
+
+    private fun saveLearnedMcuCode(code: Int) {
+        if (learningTargetSlot == 1) {
+            learnedStartMcuCode = code
+            prefs.edit().putInt("learned_start_mcu_code", code).apply()
+            Toast.makeText(this, "Bound Start/Pause to SWC code #$code", Toast.LENGTH_SHORT).show()
+        } else if (learningTargetSlot == 2) {
+            learnedMarkerMcuCode = code
+            prefs.edit().putInt("learned_marker_mcu_code", code).apply()
+            Toast.makeText(this, "Bound Marker to SWC code #$code", Toast.LENGTH_SHORT).show()
+        }
+        learningTargetSlot = 0
+        updateSwcBadgeUi()
     }
 
     private fun setupRecyclerViews() {
@@ -329,6 +456,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val speedKmh = InputValidator.metersPerSecondToKmh(location.speed)
         currentSpeedKmh = speedKmh
         binding.tvSpeedDigital.text = speedKmh.toString()
+        binding.tvRallySpeedValue.text = speedKmh.toString()
         binding.progressSpeedBar.progress = speedKmh.coerceIn(0, 240)
 
         if (speedKmh > maxSpeedKmh) {
@@ -344,7 +472,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    // --- RALLY TIMER (SIMULTANEOUS COUNT UP & COUNT DOWN + MARKERS + SWC VOL+/VOL-) ---
+    // --- RALLY TIMER (DEFAULT 10:00 + MARKERS + HCT NATIVE SWC VOL+/VOL-) ---
     private fun setupRallyTimerControls() {
         renderRallyTimer(0L)
         updateSwcBadgeUi()
@@ -356,12 +484,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
             updateSwcBadgeUi()
         }
 
+        binding.btnSwcToggle.setOnLongClickListener {
+            showSwcLearnDialog()
+            true
+        }
+
         binding.btnViewMarkers.setOnClickListener {
             showAllMarkersDialog()
         }
 
         binding.btnPresetTarget.setOnClickListener {
-            targetDurationMs = 5 * 60 * 1000L
+            targetDurationMs = 10 * 60 * 1000L
             val currentElapsed = if (isTimerRunning) {
                 accumulatedElapsedMs + (SystemClock.elapsedRealtime() - timerStartRealtimeMs)
             } else {
@@ -391,6 +524,29 @@ class MainActivity : AppCompatActivity(), LocationListener {
             updateMarkerHeaderUi()
             renderRallyTimer(0L)
         }
+    }
+
+    private fun showSwcLearnDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Bind ZC33S Steering Wheel Buttons")
+            .setMessage(
+                "Current HCT SWC codes:\n" +
+                    "• Start / Pause: #$learnedStartMcuCode\n" +
+                    "• Marker: #$learnedMarkerMcuCode\n\n" +
+                    "Choose a function below, then press your steering wheel button:"
+            )
+            .setPositiveButton("Learn Start/Pause (VOL+)") { _, _ ->
+                learningTargetSlot = 1
+                binding.btnSwcToggle.text = "PRESS VOL+ NOW..."
+                binding.btnSwcToggle.setTextColor(ContextCompat.getColor(this, R.color.accent_amber))
+            }
+            .setNeutralButton("Learn Marker (VOL-)") { _, _ ->
+                learningTargetSlot = 2
+                binding.btnSwcToggle.text = "PRESS VOL- NOW..."
+                binding.btnSwcToggle.setTextColor(ContextCompat.getColor(this, R.color.accent_amber))
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun updateSwcBadgeUi() {
@@ -530,45 +686,103 @@ class MainActivity : AppCompatActivity(), LocationListener {
             .show()
     }
 
-    // --- LIVE VOLT METER ---
+    // --- LIVE VOLT METER (EONON QCM6125 HCTGQ_HCT MULTI-SOURCE READER) ---
     private fun setupVoltMeterControls() {
         binding.cardVoltMeter.setOnClickListener {
             showVoltageCalibrationDialog()
         }
     }
 
-    private fun refreshVoltageFromHardware() {
-        val sysfsPaths = listOf(
-            "/sys/class/power_supply/battery/voltage_now",
-            "/sys/class/power_supply/ac/voltage_now",
-            "/sys/class/power_supply/usb/voltage_now"
-        )
-        var rawReading = 0
-        for (path in sysfsPaths) {
-            val file = File(path)
-            if (file.exists() && file.canRead()) {
-                val parsed = runCatching { file.readText().trim().toIntOrNull() }.getOrNull()
-                if (parsed != null && parsed > 0) {
-                    rawReading = parsed
-                    break
+    private fun extractVoltageFromIntent(intent: Intent): String? {
+        val extras = intent.extras ?: return null
+        val keys = listOf("voltage", "battery_voltage", "mcu_voltage", "value", "data", "vol")
+        for (key in keys) {
+            if (extras.containsKey(key)) {
+                val raw = extras.get(key)?.toString()
+                if (InputValidator.parseVoltageReading(raw, 0.0) != null) {
+                    return raw
                 }
             }
         }
-        if (rawReading == 0 && lastRawBatteryMv > 0) {
-            rawReading = lastRawBatteryMv
-        }
-        if (rawReading == 0) {
-            val batteryIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            rawReading = batteryIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
-        }
-        if (rawReading > 0) {
-            lastRawBatteryMv = rawReading
-            updateVoltageUi(rawReading)
-        }
+        return null
     }
 
-    private fun updateVoltageUi(rawReading: Int) {
-        val volts = InputValidator.rawBatteryVoltageToVolts(rawReading, voltageOffsetVolts)
+    private fun refreshVoltageFromHctHardware() {
+        // Source 1: HCT Settings.System & Settings.Global keys (used by HCT status bar voltage widget)
+        val settingsKeys = listOf(
+            "com.microntek.voltage",
+            "hct_battery_voltage",
+            "battery_voltage",
+            "mcu_voltage",
+            "car_battery_voltage",
+            "sys_battery_voltage"
+        )
+        for (key in settingsKeys) {
+            val sysVal = runCatching { Settings.System.getString(contentResolver, key) }.getOrNull()
+            if (InputValidator.parseVoltageReading(sysVal, 0.0) != null) {
+                applyDetectedVoltage(sysVal!!, "Settings.System:$key")
+                return
+            }
+            val globVal = runCatching { Settings.Global.getString(contentResolver, key) }.getOrNull()
+            if (InputValidator.parseVoltageReading(globVal, 0.0) != null) {
+                applyDetectedVoltage(globVal!!, "Settings.Global:$key")
+                return
+            }
+        }
+
+        // Source 2: HCT / QCM6125 SystemProperties via reflection
+        val propKeys = listOf(
+            "sys.hct.voltage",
+            "persist.sys.hct.voltage",
+            "sys.microntek.voltage",
+            "sys.fyt.voltage",
+            "persist.sys.voltage"
+        )
+        for (prop in propKeys) {
+            val propVal = getSystemProperty(prop)
+            if (InputValidator.parseVoltageReading(propVal, 0.0) != null) {
+                applyDetectedVoltage(propVal!!, "SystemProp:$prop")
+                return
+            }
+        }
+
+        // Source 3: HCT MCU & QCM6125 Kernel Sysfs / Proc nodes
+        val sysfsPaths = listOf(
+            "/sys/class/mcu/voltage",
+            "/sys/class/mcu/battery_voltage",
+            "/sys/devices/platform/mcu/voltage",
+            "/proc/driver/mcu_voltage",
+            "/sys/class/power_supply/battery/voltage_now",
+            "/sys/class/power_supply/ac/voltage_now"
+        )
+        for (path in sysfsPaths) {
+            val file = File(path)
+            if (file.exists() && file.canRead()) {
+                val text = runCatching { file.readText().trim() }.getOrNull()
+                if (InputValidator.parseVoltageReading(text, 0.0) != null) {
+                    applyDetectedVoltage(text!!, "Sysfs:$path")
+                    return
+                }
+            }
+        }
+
+        // Re-apply last known reading if calibration offset changed
+        lastDetectedRawVoltage?.let { applyDetectedVoltage(it, lastDetectedVoltageSource) }
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun getSystemProperty(key: String): String? {
+        return runCatching {
+            val spClass = Class.forName("android.os.SystemProperties")
+            val getMethod = spClass.getMethod("get", String::class.java, String::class.java)
+            (getMethod.invoke(null, key, "") as? String)?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    private fun applyDetectedVoltage(rawReading: String, source: String) {
+        val volts = InputValidator.parseVoltageReading(rawReading, voltageOffsetVolts) ?: return
+        lastDetectedRawVoltage = rawReading
+        lastDetectedVoltageSource = source
         binding.tvBatteryVoltage.text = String.format(Locale.US, "%.1f V", volts)
 
         val green = ContextCompat.getColor(this, R.color.accent_green)
@@ -576,11 +790,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val red = ContextCompat.getColor(this, R.color.accent_blue)
 
         when {
-            volts in 13.5..14.9 -> {
+            volts in 13.4..14.9 -> {
                 binding.tvVoltageStatus.text = "CHARGING"
                 binding.tvVoltageStatus.setTextColor(green)
             }
-            volts in 12.1..13.49 -> {
+            volts in 12.0..13.39 -> {
                 binding.tvVoltageStatus.text = "ACC / NORMAL"
                 binding.tvVoltageStatus.setTextColor(amber)
             }
@@ -589,27 +803,27 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 binding.tvVoltageStatus.setTextColor(red)
             }
             else -> {
-                binding.tvVoltageStatus.text = "LOW / MCU"
-                binding.tvVoltageStatus.setTextColor(amber)
+                binding.tvVoltageStatus.text = "LOW (<12V)"
+                binding.tvVoltageStatus.setTextColor(red)
             }
         }
     }
 
     private fun showVoltageCalibrationDialog() {
         val input = EditText(this).apply {
-            hint = "Calibration Offset in Volts (e.g. 0.0 or +9.8)"
+            hint = "Calibration Offset in Volts (e.g. 0.0 or +0.3)"
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
             setText(String.format(Locale.US, "%.2f", voltageOffsetVolts))
             setPadding(40, 20, 40, 20)
         }
         AlertDialog.Builder(this)
-            .setTitle("Calibrate Volt Meter Offset")
-            .setMessage("Adjust offset (V) to match actual car battery voltage:")
+            .setTitle("Volt Meter Calibration & Source")
+            .setMessage("Active feed: $lastDetectedVoltageSource\nAdjust offset (V) to match multimeter:")
             .setView(input)
             .setPositiveButton("Save") { _, _ ->
                 voltageOffsetVolts = input.text.toString().toDoubleOrNull() ?: 0.0
                 prefs.edit().putFloat("voltage_offset", voltageOffsetVolts.toFloat()).apply()
-                if (lastRawBatteryMv > 0) updateVoltageUi(lastRawBatteryMv)
+                refreshVoltageFromHctHardware()
             }
             .setNegativeButton("Cancel", null)
             .show()
