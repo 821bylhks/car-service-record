@@ -134,7 +134,7 @@
             android:id="@+id/cardEngineRuntime"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="6dp"
             app:cardBackgroundColor="@color/bg_card"
             app:cardCornerRadius="8dp"
             app:strokeColor="@color/accent_blue"
@@ -144,7 +144,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="7dp">
+                android:padding="9dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -158,16 +158,16 @@
                         android:layout_weight="1"
                         android:text="ENGINE RUNTIME"
                         android:textColor="@color/text_secondary"
-                        android:textSize="9sp"
+                        android:textSize="9.5sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvSidebarClock"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="--:--"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="9.5sp"
+                        android:text="00:00"
+                        android:textColor="@color/accent_amber"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
@@ -175,15 +175,15 @@
                     android:id="@+id/tvEngineRuntime"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="1dp"
+                    android:layout_marginTop="3dp"
                     android:text="00:00:00"
                     android:textColor="@color/text_primary"
-                    android:textSize="16.5sp"
+                    android:textSize="18sp"
                     android:textStyle="bold" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- LIVE BATTERY VOLT METER CARD -->
+        <!-- LIVE BATTERY VOLT METER CARD (COMMENTED OUT FOR FUTURE OBD2 / REFERENCE)
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardVoltMeter"
             android:layout_width="match_parent"
@@ -220,7 +220,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="--.- V"
+                        android:text="12.6 V"
                         android:textColor="@color/text_primary"
                         android:textSize="17sp"
                         android:textStyle="bold" />
@@ -236,6 +236,7 @@
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
+        -->
     </LinearLayout>
 
     <!-- RIGHT WORKSPACE -->
@@ -301,6 +302,22 @@
                         android:textSize="12sp"
                         app:cornerRadius="8dp" />
                 </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnBackupRestore"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:paddingHorizontal="12dp"
+                    android:text="Backup"
+                    android:textAllCaps="false"
+                    android:textColor="@color/accent_amber"
+                    android:textSize="12.5sp"
+                    app:cornerRadius="10dp"
+                    app:strokeColor="@color/accent_amber" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnAddServiceRecord"
@@ -778,7 +795,7 @@
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:paddingHorizontal="8dp"
-                    android:text="SWC VOL+/−: ON"
+                    android:text="SWC PREV/NEXT: ON"
                     android:textColor="@color/accent_green"
                     android:textSize="10.5sp"
                     app:cornerRadius="8dp"

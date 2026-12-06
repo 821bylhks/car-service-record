@@ -11,6 +11,15 @@ interface ServiceDao {
     @Query("SELECT * FROM service_records ORDER BY mileageKm DESC, dateMillis DESC")
     fun observeAllServices(): Flow<List<ServiceRecord>>
 
+    @Query("SELECT * FROM service_records ORDER BY mileageKm DESC, dateMillis DESC")
+    suspend fun getAllServicesOnce(): List<ServiceRecord>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(records: List<ServiceRecord>)
+
+    @Query("DELETE FROM service_records")
+    suspend fun deleteAll()
+
     @Query("SELECT MAX(mileageKm) FROM service_records")
     suspend fun getMaxMileage(): Int?
 
@@ -28,6 +37,15 @@ interface ServiceDao {
 interface CarSetupDao {
     @Query("SELECT * FROM car_setups ORDER BY createdAtMillis DESC")
     fun observeAllSetups(): Flow<List<CarSetupProfile>>
+
+    @Query("SELECT * FROM car_setups ORDER BY createdAtMillis DESC")
+    suspend fun getAllSetupsOnce(): List<CarSetupProfile>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(profiles: List<CarSetupProfile>)
+
+    @Query("DELETE FROM car_setups")
+    suspend fun deleteAll()
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(profile: CarSetupProfile): Long

@@ -1,6 +1,7 @@
 package com.trackbook.headunit
 
 import android.Manifest
+import android.content.ContentValues
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -16,7 +17,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Environment
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.provider.Settings
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -41,6 +44,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.trackbook.headunit.data.AppDatabase
 import com.trackbook.headunit.databinding.ActivityMainBinding
 import com.trackbook.headunit.databinding.ItemCornerCardBinding
+import com.trackbook.headunit.domain.BackupExporter
 import com.trackbook.headunit.domain.HctHardwareProbe
 import com.trackbook.headunit.domain.InputValidator
 import com.trackbook.headunit.domain.VoltageCandidate
@@ -120,6 +124,60 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    private val exportBackupJsonLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                runCatching {
+                    val json = buildFullBackupJson()
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    }
+                }.onSuccess {
+                    Toast.makeText(this@MainActivity, "Backup saved to selected folder.", Toast.LENGTH_LONG).show()
+                }.onFailure { err ->
+                    Toast.makeText(this@MainActivity, "Export failed: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private val importBackupJsonLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                runCatching {
+                    val json = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    } ?: error("Unable to read selected file.")
+                    val parsed = BackupExporter.parseDatabaseFromJson(json)
+                    confirmAndApplyBackupRestore(parsed.services, parsed.setups)
+                }.onFailure { err ->
+                    Toast.makeText(this@MainActivity, "Invalid backup JSON: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private val exportMarkersLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val csv = BackupExporter.serializeMarkersToCsv(recordedMarkers)
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(csv.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                Toast.makeText(this, "Exported ${recordedMarkers.size} markers to CSV.", Toast.LENGTH_LONG).show()
+            }.onFailure { err ->
+                Toast.makeText(this, "Marker export failed: ${err.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     // Multi-channel receiver for Eonon HCT (Microntek) voltage broadcasts + native SWC irkeyDown
     private val hctHardwareReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -145,7 +203,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 return
             }
 
-            // 2. HCT Voltage & Battery Broadcasts
+            /* 2. HCT Voltage & Battery Broadcasts (Commented out for future reference)
             if (action == Intent.ACTION_BATTERY_CHANGED) {
                 val rawMv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)
                 if (rawMv > 1000) {
@@ -157,6 +215,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     applyDetectedVoltage(voltageStr, "Broadcast:$action")
                 }
             }
+            */
         }
     }
 
@@ -207,10 +266,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
         setupServiceFilterToggle()
         setupSpeedometerControls()
         setupRallyTimerControls()
-        setupVoltMeterControls()
+        // setupVoltMeterControls() // Commented out for future OBD2 / reference
         seedDefaultSetupIfEmpty()
         observeDatabase()
 
+        binding.btnBackupRestore.setOnClickListener { showBackupRestoreDialog() }
         binding.btnAddServiceRecord.setOnClickListener { showServiceDialog(existingRecord = null) }
         binding.btnLogServiceFromReminders.setOnClickListener { showServiceDialog(existingRecord = null) }
         binding.btnLogNewSetup.setOnClickListener { cloneOrCreateSetup() }
@@ -243,9 +303,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
 
         syncAccessibilitySwcState()
-        refreshVoltageFromHctHardware()
+        // refreshVoltageFromHctHardware()
         timerHandler.post(engineRuntimeRunnable)
-        timerHandler.postDelayed(voltagePollRunnable, 1_500L)
+        // timerHandler.postDelayed(voltagePollRunnable, 1_500L)
         ensureLocationPermissionAndStart()
     }
 
@@ -253,7 +313,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         super.onPause()
         runCatching { unregisterReceiver(hctHardwareReceiver) }
         timerHandler.removeCallbacks(engineRuntimeRunnable)
-        timerHandler.removeCallbacks(voltagePollRunnable)
+        // timerHandler.removeCallbacks(voltagePollRunnable)
         stopGpsUpdates()
     }
 
@@ -622,9 +682,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         val info = TextView(this).apply {
             text = "Bound SWC codes:\n" +
-                "• Start / Pause: #$learnedStartMcuCode (or Track Next)\n" +
-                "• Marker: #$learnedMarkerMcuCode (or Track Prev)\n\n" +
-                "If your Eonon MCU blocks VOL+/VOL-, enable 'Driver's BusyBox SWC Helper' in Accessibility Settings:"
+                "• Start / Pause: Track Next (or #$learnedStartMcuCode)\n" +
+                "• Marker: Track Previous (or #$learnedMarkerMcuCode)\n\n" +
+                "Optional: enable 'Driver's BusyBox SWC Helper' in Accessibility Settings to capture extra buttons:"
             textSize = 14f
         }
         val btnAccessibility = com.google.android.material.button.MaterialButton(this).apply {
@@ -665,10 +725,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val green = ContextCompat.getColor(this, R.color.accent_green)
         val muted = ContextCompat.getColor(this, R.color.text_secondary)
         if (swcTimerControlEnabled) {
-            binding.btnSwcToggle.text = "SWC VOL+/−: ON"
+            binding.btnSwcToggle.text = "SWC PREV/NEXT: ON"
             binding.btnSwcToggle.setTextColor(green)
         } else {
-            binding.btnSwcToggle.text = "SWC VOL+/−: OFF"
+            binding.btnSwcToggle.text = "SWC PREV/NEXT: OFF"
             binding.btnSwcToggle.setTextColor(muted)
         }
     }
@@ -727,11 +787,45 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun showAllMarkersDialog() {
         val report = InputValidator.formatMarkersReport(recordedMarkers)
-        AlertDialog.Builder(this)
+        val builder = AlertDialog.Builder(this)
             .setTitle("Recorded Markers (${recordedMarkers.size})")
             .setMessage(report)
             .setPositiveButton("Close", null)
-            .show()
+
+        if (recordedMarkers.isNotEmpty()) {
+            builder.setNeutralButton("Export to Downloads") { _, _ ->
+                exportMarkersDirectToDownloads()
+            }
+            builder.setNegativeButton("Save As (USB / Folder)") { _, _ ->
+                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                exportMarkersLauncher.launch("RallyMarkers_$stamp.csv")
+            }
+        }
+        builder.show()
+    }
+
+    private fun exportMarkersDirectToDownloads() {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val csvName = "RallyMarkers_$stamp.csv"
+        val jsonName = "RallyMarkers_$stamp.json"
+        val csvContent = BackupExporter.serializeMarkersToCsv(recordedMarkers)
+        val jsonContent = BackupExporter.serializeMarkersToJson(
+            markers = recordedMarkers,
+            targetFormatted = InputValidator.formatTimerMillis(targetDurationMs)
+        )
+
+        val savedCsv = writeTextToPublicDownloads(csvName, "text/csv", csvContent)
+        val savedJson = writeTextToPublicDownloads(jsonName, "application/json", jsonContent)
+
+        if (savedCsv || savedJson) {
+            Toast.makeText(
+                this,
+                "Saved $csvName & $jsonName to Download/",
+                Toast.LENGTH_LONG
+            ).show()
+        } else {
+            exportMarkersLauncher.launch(csvName)
+        }
     }
 
     private fun renderRallyTimer(elapsedMs: Long) {
@@ -798,6 +892,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
             .show()
     }
 
+    // --- LIVE VOLT METER (COMMENTED OUT FOR FUTURE OBD2 / REFERENCE) ---
+    /*
     // --- LIVE VOLT METER (EONON QCM6125 HCTGQ_HCT MULTI-SOURCE READER) ---
     private fun setupVoltMeterControls() {
         binding.cardVoltMeter.setOnClickListener {
@@ -925,6 +1021,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
             .show()
     }
 
+    */
+
     // --- SERVICE HISTORY & CAR SETUP ---
     private fun setupServiceFilterToggle() {
         updateToggleVisuals()
@@ -1017,6 +1115,127 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 setups.firstOrNull()?.let { renderSetupProfile(it) }
             }
         }
+    }
+
+    // --- JSON BACKUP & RESTORE (INTERNAL DOWNLOADS OR USB DRIVE) ---
+    private suspend fun buildFullBackupJson(): String {
+        val services = db.serviceDao().getAllServicesOnce()
+        val setups = db.carSetupDao().getAllSetupsOnce()
+        return BackupExporter.serializeDatabaseToJson(services, setups)
+    }
+
+    private fun showBackupRestoreDialog() {
+        val serviceCount = allServiceRecords.size
+        val setupCount = loadedSetups.size
+        val msg = "Current database:\n" +
+            "• Service Records (Active + Log): $serviceCount\n" +
+            "• 4-Corner Car Setups: $setupCount\n\n" +
+            "Quick Export writes directly to Download/DriversBusyBox_Backup.json, or choose USB / custom folder:"
+
+        AlertDialog.Builder(this)
+            .setTitle("Database JSON Backup & Restore")
+            .setMessage(msg)
+            .setPositiveButton("Export to Downloads") { _, _ ->
+                lifecycleScope.launch {
+                    val json = buildFullBackupJson()
+                    val ok = writeTextToPublicDownloads(
+                        fileName = "DriversBusyBox_Backup.json",
+                        mimeType = "application/json",
+                        content = json
+                    )
+                    if (ok) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Exported $serviceCount records & $setupCount setups to Download/DriversBusyBox_Backup.json",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        exportBackupJsonLauncher.launch("DriversBusyBox_Backup.json")
+                    }
+                }
+            }
+            .setNeutralButton("Export to USB / Folder") { _, _ ->
+                exportBackupJsonLauncher.launch("DriversBusyBox_Backup.json")
+            }
+            .setNegativeButton("Import / Restore JSON") { _, _ ->
+                importBackupJsonLauncher.launch(arrayOf("application/json", "*/*"))
+            }
+            .show()
+    }
+
+    private fun confirmAndApplyBackupRestore(
+        services: List<ServiceRecord>,
+        setups: List<CarSetupProfile>
+    ) {
+        AlertDialog.Builder(this)
+            .setTitle("Confirm Database Restore")
+            .setMessage(
+                "Backup contains ${services.size} service record(s) and ${setups.size} car setup(s).\n\n" +
+                    "How would you like to restore?"
+            )
+            .setPositiveButton("Replace Existing") { _, _ ->
+                lifecycleScope.launch {
+                    db.serviceDao().deleteAll()
+                    db.serviceDao().insertAll(services)
+                    if (setups.isNotEmpty()) {
+                        db.carSetupDao().deleteAll()
+                        db.carSetupDao().insertAll(setups)
+                    }
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Restored ${services.size} records & ${setups.size} setups.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            .setNeutralButton("Merge (Keep Current)") { _, _ ->
+                lifecycleScope.launch {
+                    db.serviceDao().insertAll(services)
+                    db.carSetupDao().insertAll(setups)
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Merged ${services.size} records & ${setups.size} setups.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun writeTextToPublicDownloads(
+        fileName: String,
+        mimeType: String,
+        content: String
+    ): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching {
+                    contentResolver.delete(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                        arrayOf(fileName)
+                    )
+                }
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val itemUri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return false
+                contentResolver.openOutputStream(itemUri)?.use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                } ?: return false
+                true
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                if (!dir.exists()) dir.mkdirs()
+                File(dir, fileName).writeText(content, Charsets.UTF_8)
+                true
+            }
+        }.getOrDefault(false)
     }
 
     private fun confirmEndCycle(record: ServiceRecord) {
