@@ -240,12 +240,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    /* Commented out for future OBD2 / telemetry reference
     private val voltagePollRunnable = object : Runnable {
         override fun run() {
             refreshVoltageFromHctHardware()
             timerHandler.postDelayed(this, 1_500L)
         }
     }
+    */
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
