@@ -169,9 +169,14 @@ object InputValidator {
         if (!isRallyTabActive || !isSwcControlEnabled) return SwcTimerAction.NONE
         return when (keyCode) {
             KeyEvent.KEYCODE_VOLUME_UP,
+            KeyEvent.KEYCODE_MEDIA_NEXT,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_HEADSETHOOK,
             learnedStartCode -> SwcTimerAction.START_PAUSE
 
             KeyEvent.KEYCODE_VOLUME_DOWN,
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            KeyEvent.KEYCODE_MUTE,
             learnedMarkerCode -> SwcTimerAction.DROP_MARKER
 
             else -> SwcTimerAction.NONE

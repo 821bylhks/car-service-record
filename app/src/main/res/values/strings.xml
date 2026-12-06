@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">"Driver's BusyBox"</string>
+    <string name="swc_accessibility_desc">"Captures steering wheel buttons (VOL+, VOL-, Track Next/Prev) for Driver's BusyBox Rally Timer."</string>
 </resources>
