@@ -203,18 +203,21 @@ class InputValidatorTest {
 
     @Test
     fun verifyRallyMinuteVoiceMilestoneDetection() {
-        // Before 1:00.0 -> no milestone
-        assertNull(InputValidator.computeElapsedWholeMinuteMilestone(59_900L, 0))
+        // Screen shows 00:59.9 while running -> no milestone
+        assertNull(InputValidator.computeScreenCountUpMinuteMilestone("00:59.9", isTimerRunning = true, lastAnnouncedMinute = 0))
 
-        // Crosses 1:00.0 -> announces 1 minute once
-        assertEquals(1, InputValidator.computeElapsedWholeMinuteMilestone(60_000L, 0))
+        // Screen hits 01:00.0 while running -> announces 1 minute once
+        assertEquals(1, InputValidator.computeScreenCountUpMinuteMilestone("01:00.0", isTimerRunning = true, lastAnnouncedMinute = 0))
         assertEquals("1 minute", InputValidator.formatMinuteAnnouncementText(1))
-        assertNull(InputValidator.computeElapsedWholeMinuteMilestone(60_100L, 1))
-        assertNull(InputValidator.computeElapsedWholeMinuteMilestone(119_900L, 1))
+        assertNull(InputValidator.computeScreenCountUpMinuteMilestone("01:00.1", isTimerRunning = true, lastAnnouncedMinute = 1))
 
-        // Crosses 2:00.0 -> announces 2 minutes once
-        assertEquals(2, InputValidator.computeElapsedWholeMinuteMilestone(120_050L, 1))
+        // When paused or reset, never announces even if screen shows 02:00.0
+        assertNull(InputValidator.computeScreenCountUpMinuteMilestone("02:00.0", isTimerRunning = false, lastAnnouncedMinute = 1))
+        assertNull(InputValidator.computeScreenCountUpMinuteMilestone("00:00.0", isTimerRunning = false, lastAnnouncedMinute = 0))
+
+        // Screen hits 02:00.0 while running -> announces 2 minutes once
+        assertEquals(2, InputValidator.computeScreenCountUpMinuteMilestone("02:00.0", isTimerRunning = true, lastAnnouncedMinute = 1))
         assertEquals("2 minutes", InputValidator.formatMinuteAnnouncementText(2))
-        assertNull(InputValidator.computeElapsedWholeMinuteMilestone(125_000L, 2))
+        assertNull(InputValidator.computeScreenCountUpMinuteMilestone("02:05.0", isTimerRunning = true, lastAnnouncedMinute = 2))
     }
 }

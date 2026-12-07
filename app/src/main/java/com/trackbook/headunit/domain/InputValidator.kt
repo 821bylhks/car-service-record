@@ -237,20 +237,13 @@ object InputValidator {
         isSwcControlEnabled: Boolean,
         learnedStartCode: Int = HCT_DEFAULT_VOL_UP_CODE,
         learnedMarkerCode: Int = HCT_DEFAULT_VOL_DOWN_CODE
-    ): SwcTimerAction {
-        if (!isRallyTabActive || !isSwcControlEnabled) return SwcTimerAction.NONE
-        return when (mcuKeyCode) {
-            learnedStartCode,
-            HCT_DEFAULT_VOL_UP_CODE,
-            KeyEvent.KEYCODE_VOLUME_UP -> SwcTimerAction.START_PAUSE
-
-            learnedMarkerCode,
-            HCT_DEFAULT_VOL_DOWN_CODE,
-            KeyEvent.KEYCODE_VOLUME_DOWN -> SwcTimerAction.DROP_MARKER
-
-            else -> SwcTimerAction.NONE
-        }
-    }
+    ): SwcTimerAction = mapSwcKeyToTimerAction(
+        keyCode = mcuKeyCode,
+        isRallyTabActive = isRallyTabActive,
+        isSwcControlEnabled = isSwcControlEnabled,
+        learnedStartCode = learnedStartCode,
+        learnedMarkerCode = learnedMarkerCode
+    )
 
     fun formatMarkersReport(markers: List<RallyMarker>): String {
         if (markers.isEmpty()) return "No markers recorded yet."
@@ -262,9 +255,24 @@ object InputValidator {
     }
 
     /**
-     * Returns the newly crossed whole minute (1, 2, 3...) when [elapsedMs] reaches
-     * or passes a new 60,000 ms boundary beyond [lastAnnouncedMinute], or null otherwise.
+     * Parses the displayed on-screen count-up text (e.g., "01:00.0", "02:15.4") and returns
+     * the newly reached whole minute (1, 2, 3...) if [isTimerRunning] is true and a new
+     * minute boundary beyond [lastAnnouncedMinute] has been reached on screen.
      */
+    fun computeScreenCountUpMinuteMilestone(
+        displayedCountUpText: String,
+        isTimerRunning: Boolean,
+        lastAnnouncedMinute: Int
+    ): Int? {
+        if (!isTimerRunning) return null
+        val parts = displayedCountUpText.trim().split(":")
+        if (parts.size != 2) return null
+        val minutes = parts[0].toIntOrNull() ?: return null
+        val secondsPart = parts[1].toDoubleOrNull() ?: return null
+        if (minutes <= 0 || secondsPart < 0.0) return null
+        return if (minutes > lastAnnouncedMinute) minutes else null
+    }
+
     fun computeElapsedWholeMinuteMilestone(
         elapsedMs: Long,
         lastAnnouncedMinute: Int

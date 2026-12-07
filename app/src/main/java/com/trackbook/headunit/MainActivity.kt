@@ -275,15 +275,22 @@ class MainActivity : AppCompatActivity(), LocationListener {
             if (!isTimerRunning) return
             val nowMs = SystemClock.elapsedRealtime()
             val totalElapsed = accumulatedElapsedMs + (nowMs - timerStartRealtimeMs)
-            val crossedMinute = InputValidator.computeElapsedWholeMinuteMilestone(
-                elapsedMs = totalElapsed,
+            renderRallyTimer(totalElapsed)
+
+            // Judge minute announcement strictly from the count-up text currently rendered on screen
+            val screenCountUpText = binding.tvCountUpValue.text?.toString().orEmpty()
+            val crossedMinute = InputValidator.computeScreenCountUpMinuteMilestone(
+                displayedCountUpText = screenCountUpText,
+                isTimerRunning = isTimerRunning,
                 lastAnnouncedMinute = lastAnnouncedMinute
             )
             if (crossedMinute != null) {
                 lastAnnouncedMinute = crossedMinute
-                speakRallyAnnouncement(InputValidator.formatMinuteAnnouncementText(crossedMinute))
+                speakRallyAnnouncement(
+                    phrase = InputValidator.formatMinuteAnnouncementText(crossedMinute),
+                    flushQueue = true
+                )
             }
-            renderRallyTimer(totalElapsed)
             timerHandler.postDelayed(this, 100L)
         }
     }
@@ -395,26 +402,22 @@ class MainActivity : AppCompatActivity(), LocationListener {
         rallyTts = null
     }
 
-    // Standard Android KeyEvent fallback (for Bluetooth remotes or non-MCU keys)
+    // Standard Android KeyEvent fallback (for Bluetooth remotes, USB keypads, or SWC keys on ANY tab)
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (currentTab == MainTab.RALLY_TIMER && learningTargetSlot != 0 && event?.repeatCount == 0) {
-            saveLearnedMcuCode(keyCode)
+        if (isAppInForeground && learningTargetSlot != 0 && event?.repeatCount == 0) {
+            saveLearnedMcuCode(keyCode, "KeyEvent")
             return true
         }
         val action = InputValidator.mapSwcKeyToTimerAction(
             keyCode = keyCode,
-            isRallyTabActive = currentTab == MainTab.RALLY_TIMER,
+            isRallyTabActive = isAppInForeground,
             isSwcControlEnabled = swcTimerControlEnabled,
             learnedStartCode = learnedStartMcuCode,
             learnedMarkerCode = learnedMarkerMcuCode
         )
         if (action != SwcTimerAction.NONE) {
             if (event?.repeatCount == 0) {
-                when (action) {
-                    SwcTimerAction.START_PAUSE -> toggleRallyTimerStartPause()
-                    SwcTimerAction.DROP_MARKER -> recordRallyMarker()
-                    SwcTimerAction.NONE -> Unit
-                }
+                handleIncomingSwcKey(keyCode, "KeyEvent")
             }
             return true
         }
@@ -424,7 +427,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
         val action = InputValidator.mapSwcKeyToTimerAction(
             keyCode = keyCode,
-            isRallyTabActive = currentTab == MainTab.RALLY_TIMER,
+            isRallyTabActive = isAppInForeground,
             isSwcControlEnabled = swcTimerControlEnabled,
             learnedStartCode = learnedStartMcuCode,
             learnedMarkerCode = learnedMarkerMcuCode
@@ -514,7 +517,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
         SwcAccessibilityService.isAppForeground = isAppInForeground
         SwcAccessibilityService.isSwcInterceptionEnabled = swcTimerControlEnabled
         SwcAccessibilityService.isLearningModeActive = learningTargetSlot != 0
-        mediaSession?.isActive = isAppInForeground && swcTimerControlEnabled
+        val active = isAppInForeground && swcTimerControlEnabled
+        mediaSession?.isActive = active
+        if (active) {
+            val state = PlaybackStateCompat.Builder()
+                .setActions(
+                    PlaybackStateCompat.ACTION_PLAY or
+                        PlaybackStateCompat.ACTION_PAUSE or
+                        PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                        PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                        PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+                )
+                .setState(PlaybackStateCompat.STATE_PLAYING, SystemClock.elapsedRealtime(), 1.0f)
+                .build()
+            mediaSession?.setPlaybackState(state)
+        }
     }
 
     private fun handleIncomingSwcKey(keyCode: Int, source: String) {
@@ -525,8 +542,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
             return
         }
 
-        val action = InputValidator.mapHctMcuKeyToTimerAction(
-            mcuKeyCode = keyCode,
+        val action = InputValidator.mapSwcKeyToTimerAction(
+            keyCode = keyCode,
             isRallyTabActive = true,
             isSwcControlEnabled = swcTimerControlEnabled,
             learnedStartCode = learnedStartMcuCode,
@@ -534,11 +551,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
         )
         if (action == SwcTimerAction.NONE) return
 
+        val liveElapsedMs = if (isTimerRunning) {
+            accumulatedElapsedMs + (SystemClock.elapsedRealtime() - timerStartRealtimeMs)
+        } else {
+            accumulatedElapsedMs
+        }
+
         val plan = InputValidator.resolveGlobalSwcExecution(
             action = action,
             isOnRallyTab = currentTab == MainTab.RALLY_TIMER,
             isTimerRunning = isTimerRunning,
-            elapsedMs = accumulatedElapsedMs
+            elapsedMs = liveElapsedMs
         )
         if (plan.switchToRallyTab) {
             selectTab(MainTab.RALLY_TIMER)
@@ -754,6 +777,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         binding.btnRallyReset.setOnClickListener {
             isTimerRunning = false
             timerHandler.removeCallbacks(timerTickRunnable)
+            stopRallyAnnouncements()
             accumulatedElapsedMs = 0L
             lastAnnouncedMinute = 0
             recordedMarkers.clear()
@@ -880,10 +904,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    private fun speakRallyAnnouncement(phrase: String) {
+    private fun speakRallyAnnouncement(phrase: String, flushQueue: Boolean = true) {
         if (!voiceAnnounceEnabled || !isRallyTtsReady) return
+        val queueMode = if (flushQueue) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         val utteranceId = "rally_${SystemClock.elapsedRealtime()}"
-        rallyTts?.speak(phrase, TextToSpeech.QUEUE_ADD, null, utteranceId)
+        rallyTts?.speak(phrase, queueMode, null, utteranceId)
+    }
+
+    private fun stopRallyAnnouncements() {
+        rallyTts?.stop()
     }
 
     private fun toggleRallyTimerStartPause() {
@@ -891,13 +920,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
             accumulatedElapsedMs += SystemClock.elapsedRealtime() - timerStartRealtimeMs
             isTimerRunning = false
             timerHandler.removeCallbacks(timerTickRunnable)
+            renderRallyTimer(accumulatedElapsedMs)
             binding.btnRallyStartPause.text = "START"
-            speakRallyAnnouncement("Timer pause")
+            stopRallyAnnouncements()
+            speakRallyAnnouncement("Timer pause", flushQueue = true)
         } else {
             timerStartRealtimeMs = SystemClock.elapsedRealtime()
             isTimerRunning = true
             binding.btnRallyStartPause.text = "PAUSE"
-            speakRallyAnnouncement("Timer start")
+            speakRallyAnnouncement("Timer start", flushQueue = true)
             timerHandler.post(timerTickRunnable)
         }
     }
@@ -923,7 +954,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         )
         recordedMarkers.add(marker)
         updateMarkerHeaderUi()
-        speakRallyAnnouncement("Marked")
+        speakRallyAnnouncement("Marked", flushQueue = false)
     }
 
     private fun showAllMarkersDialog() {
