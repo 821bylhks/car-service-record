@@ -9,6 +9,8 @@ import com.trackbook.headunit.model.RallyMarker
 import com.trackbook.headunit.model.ServiceCategory
 import com.trackbook.headunit.model.ServiceRecord
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
