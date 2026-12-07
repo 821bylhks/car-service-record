@@ -138,4 +138,24 @@ class DatabasePersistenceTest {
         assertTrue(markerJson.contains("DriversBusyBox-RallyTimer"))
         assertTrue(markerJson.contains("01:12.4"))
     }
+
+    @Test
+    fun verifyCarSetupStandaloneJsonExportAndImport() {
+        val now = 1_791_936_000_000L
+        val setup = CarSetupProfile(
+            id = 5,
+            presetName = "Touge Wet",
+            loggedAtMileage = 85_000,
+            createdAtMillis = now,
+            frontLeft = CornerSetup(1.95, -2.5, -0.04, 5.0, true, 6, 6),
+            frontRight = CornerSetup(1.95, -2.5, -0.04, 5.0, true, 6, 6),
+            rearLeft = CornerSetup(1.85, -2.0, 0.10, 5.0, false, 6, 8),
+            rearRight = CornerSetup(1.85, -2.0, 0.10, 5.0, false, 6, 8)
+        )
+        val json = BackupExporter.serializeCarSetupsToJson(listOf(setup), now)
+        val parsed = BackupExporter.parseCarSetupsFromJson(json)
+        assertEquals(1, parsed.size)
+        assertEquals("Touge Wet", parsed[0].presetName)
+        assertEquals(8, parsed[0].rearLeft.reboundClicks)
+    }
 }

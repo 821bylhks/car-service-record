@@ -49,6 +49,9 @@ interface CarSetupDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(profile: CarSetupProfile): Long
+
+    @Delete
+    suspend fun delete(profile: CarSetupProfile)
 }
 
 @Database(

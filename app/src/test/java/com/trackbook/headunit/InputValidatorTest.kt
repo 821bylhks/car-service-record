@@ -160,4 +160,59 @@ class InputValidatorTest {
         )
         assertEquals(ValidationResult.Valid, InputValidator.validateCornerSetup(validLinkedSetup))
     }
+
+    @Test
+    fun verifyGlobalSwcExecutionAcrossTabsAndIdleStartMarker() {
+        // 1. Next Track from Speedometer when idle -> switches to Rally Timer & starts
+        val nextFromSpeedo = InputValidator.resolveGlobalSwcExecution(
+            action = SwcTimerAction.START_PAUSE,
+            isOnRallyTab = false,
+            isTimerRunning = false,
+            elapsedMs = 0L
+        )
+        assertTrue(nextFromSpeedo.switchToRallyTab)
+        assertTrue(nextFromSpeedo.toggleStartPause)
+        assertFalse(nextFromSpeedo.dropMarker)
+
+        // 2. Previous Track when idle (00:00.0) -> switches to Rally Timer, starts timer AND drops Marker #1
+        val prevWhenIdle = InputValidator.resolveGlobalSwcExecution(
+            action = SwcTimerAction.DROP_MARKER,
+            isOnRallyTab = false,
+            isTimerRunning = false,
+            elapsedMs = 0L
+        )
+        assertTrue(prevWhenIdle.switchToRallyTab)
+        assertTrue(prevWhenIdle.startTimer)
+        assertFalse(prevWhenIdle.toggleStartPause)
+        assertTrue(prevWhenIdle.dropMarker)
+
+        // 3. Previous Track while timer is already running -> drops marker without pausing
+        val prevWhileRunning = InputValidator.resolveGlobalSwcExecution(
+            action = SwcTimerAction.DROP_MARKER,
+            isOnRallyTab = true,
+            isTimerRunning = true,
+            elapsedMs = 12_400L
+        )
+        assertFalse(prevWhileRunning.switchToRallyTab)
+        assertFalse(prevWhileRunning.startTimer)
+        assertFalse(prevWhileRunning.toggleStartPause)
+        assertTrue(prevWhileRunning.dropMarker)
+    }
+
+    @Test
+    fun verifyRallyMinuteVoiceMilestoneDetection() {
+        // Before 1:00.0 -> no milestone
+        assertNull(InputValidator.computeElapsedWholeMinuteMilestone(59_900L, 0))
+
+        // Crosses 1:00.0 -> announces 1 minute once
+        assertEquals(1, InputValidator.computeElapsedWholeMinuteMilestone(60_000L, 0))
+        assertEquals("1 minute", InputValidator.formatMinuteAnnouncementText(1))
+        assertNull(InputValidator.computeElapsedWholeMinuteMilestone(60_100L, 1))
+        assertNull(InputValidator.computeElapsedWholeMinuteMilestone(119_900L, 1))
+
+        // Crosses 2:00.0 -> announces 2 minutes once
+        assertEquals(2, InputValidator.computeElapsedWholeMinuteMilestone(120_050L, 1))
+        assertEquals("2 minutes", InputValidator.formatMinuteAnnouncementText(2))
+        assertNull(InputValidator.computeElapsedWholeMinuteMilestone(125_000L, 2))
+    }
 }

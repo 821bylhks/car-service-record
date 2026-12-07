@@ -159,6 +159,54 @@ object InputValidator {
         return parseVoltageReading(rawValue.toString(), calibrationOffsetVolts) ?: 0.0
     }
 
+    data class GlobalSwcExecutionPlan(
+        val switchToRallyTab: Boolean,
+        val startTimer: Boolean,
+        val toggleStartPause: Boolean,
+        val dropMarker: Boolean
+    )
+
+    fun resolveGlobalSwcExecution(
+        action: SwcTimerAction,
+        isOnRallyTab: Boolean,
+        isTimerRunning: Boolean,
+        elapsedMs: Long
+    ): GlobalSwcExecutionPlan {
+        if (action == SwcTimerAction.NONE) {
+            return GlobalSwcExecutionPlan(
+                switchToRallyTab = false,
+                startTimer = false,
+                toggleStartPause = false,
+                dropMarker = false
+            )
+        }
+        val isIdleAtZero = !isTimerRunning && elapsedMs <= 0L
+        return when (action) {
+            SwcTimerAction.START_PAUSE -> GlobalSwcExecutionPlan(
+                switchToRallyTab = !isOnRallyTab,
+                startTimer = false,
+                toggleStartPause = true,
+                dropMarker = false
+            )
+            SwcTimerAction.DROP_MARKER -> if (isIdleAtZero) {
+                GlobalSwcExecutionPlan(
+                    switchToRallyTab = !isOnRallyTab,
+                    startTimer = true,
+                    toggleStartPause = false,
+                    dropMarker = true
+                )
+            } else {
+                GlobalSwcExecutionPlan(
+                    switchToRallyTab = !isOnRallyTab,
+                    startTimer = false,
+                    toggleStartPause = false,
+                    dropMarker = true
+                )
+            }
+            SwcTimerAction.NONE -> GlobalSwcExecutionPlan(false, false, false, false)
+        }
+    }
+
     fun mapSwcKeyToTimerAction(
         keyCode: Int,
         isRallyTabActive: Boolean,
@@ -211,5 +259,22 @@ object InputValidator {
                 "Up: ${m.countUpFormatted}   |   Rem: ${m.countDownFormatted}\n" +
                 "GPS: ${m.formattedLocation()}"
         }
+    }
+
+    /**
+     * Returns the newly crossed whole minute (1, 2, 3...) when [elapsedMs] reaches
+     * or passes a new 60,000 ms boundary beyond [lastAnnouncedMinute], or null otherwise.
+     */
+    fun computeElapsedWholeMinuteMilestone(
+        elapsedMs: Long,
+        lastAnnouncedMinute: Int
+    ): Int? {
+        if (elapsedMs < 60_000L) return null
+        val currentMinute = (elapsedMs / 60_000L).toInt()
+        return if (currentMinute > lastAnnouncedMinute) currentMinute else null
+    }
+
+    fun formatMinuteAnnouncementText(minute: Int): String {
+        return if (minute == 1) "1 minute" else "$minute minutes"
     }
 }

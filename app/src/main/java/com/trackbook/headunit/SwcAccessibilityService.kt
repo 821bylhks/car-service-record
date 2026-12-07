@@ -13,7 +13,7 @@ class SwcAccessibilityService : AccessibilityService() {
         const val EXTRA_KEY_SOURCE = "extra_key_source"
 
         @Volatile
-        var isRallyTimerForeground: Boolean = false
+        var isAppForeground: Boolean = false
 
         @Volatile
         var isSwcInterceptionEnabled: Boolean = true
@@ -31,7 +31,7 @@ class SwcAccessibilityService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        if (!isRallyTimerForeground || !isSwcInterceptionEnabled) {
+        if (!isAppForeground || !isSwcInterceptionEnabled) {
             return super.onKeyEvent(event)
         }
         val code = event.keyCode

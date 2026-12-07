@@ -167,6 +167,58 @@ object BackupExporter {
         }
     }
 
+    fun serializeCarSetupsToJson(
+        setups: List<CarSetupProfile>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val root = JSONObject()
+        root.put("app", "DriversBusyBox-CarSetup")
+        root.put("schemaVersion", BACKUP_SCHEMA_VERSION)
+        root.put("exportedAtMillis", nowMillis)
+        root.put(
+            "exportedAtIso",
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date(nowMillis))
+        )
+
+        val setupsArray = JSONArray()
+        for (p in setups) {
+            val obj = JSONObject()
+            obj.put("id", p.id)
+            obj.put("presetName", p.presetName)
+            obj.put("loggedAtMileage", p.loggedAtMileage)
+            obj.put("createdAtMillis", p.createdAtMillis)
+            obj.put("frontLeft", cornerToJson(p.frontLeft))
+            obj.put("frontRight", cornerToJson(p.frontRight))
+            obj.put("rearLeft", cornerToJson(p.rearLeft))
+            obj.put("rearRight", cornerToJson(p.rearRight))
+            setupsArray.put(obj)
+        }
+        root.put("carSetups", setupsArray)
+        return root.toString(2)
+    }
+
+    fun parseCarSetupsFromJson(jsonString: String): List<CarSetupProfile> {
+        val root = JSONObject(jsonString)
+        val setups = mutableListOf<CarSetupProfile>()
+        val setupsArray = root.optJSONArray("carSetups") ?: JSONArray()
+        for (i in 0 until setupsArray.length()) {
+            val obj = setupsArray.getJSONObject(i)
+            setups.add(
+                CarSetupProfile(
+                    id = 0L,
+                    presetName = obj.optString("presetName", "Restored Setup"),
+                    loggedAtMileage = obj.optInt("loggedAtMileage", 0),
+                    createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                    frontLeft = jsonToCorner(obj.optJSONObject("frontLeft")),
+                    frontRight = jsonToCorner(obj.optJSONObject("frontRight")),
+                    rearLeft = jsonToCorner(obj.optJSONObject("rearLeft")),
+                    rearRight = jsonToCorner(obj.optJSONObject("rearRight"))
+                )
+            )
+        }
+        return setups
+    }
+
     private fun jsonToCorner(obj: JSONObject?): CornerSetup {
         if (obj == null) return CornerSetup()
         return CornerSetup(

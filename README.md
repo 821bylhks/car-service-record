@@ -1,4 +1,4 @@
-# Driver's BusyBox — ZC33S v2.0 (Eonon QCM6125 HCTGQ_HCT)
+# Driver's BusyBox — ZC33S v2.1 (Eonon QCM6125 HCTGQ_HCT)
 
 All-in-one offline motorsport and vehicle utility suite for 9-inch Android head units:
 * **Service History & Archive:** Active vs. Service Log tracking with 1-tap JSON Backup/Restore (`Download/DriversBusyBox_Backup.json` or USB).

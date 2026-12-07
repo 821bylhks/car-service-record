@@ -1,6 +1,8 @@
 package com.trackbook.headunit
 
 import android.Manifest
+import android.media.AudioAttributes
+import android.speech.tts.TextToSpeech
 import android.content.ContentValues
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
@@ -68,6 +70,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private enum class MainTab { SERVICE, REMINDERS, CAR_SETUP, SPEEDOMETER, RALLY_TIMER }
 
+    companion object {
+        // In-memory process state: defaults to SPEEDOMETER on cold start / device reboot,
+        // and remembers the last active tab while the app stays alive in RAM.
+        private var lastSessionTab: MainTab = MainTab.SPEEDOMETER
+    }
+
     private lateinit var binding: ActivityMainBinding
     private lateinit var db: AppDatabase
     private val serviceAdapter = ServiceRecordAdapter(
@@ -81,7 +89,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var loadedSetups: List<CarSetupProfile> = emptyList()
     private var allServiceRecords: List<ServiceRecord> = emptyList()
     private var showingServiceLogArchive: Boolean = false
-    private var currentTab: MainTab = MainTab.SERVICE
+    private var currentTab: MainTab = lastSessionTab
 
     // GPS Speedometer & Location state
     private var locationManager: LocationManager? = null
@@ -99,6 +107,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var targetDurationMs: Long = 10 * 60 * 1000L // Default 10:00
     private val recordedMarkers = mutableListOf<RallyMarker>()
     private var swcTimerControlEnabled: Boolean = true
+    private var voiceAnnounceEnabled: Boolean = true
+    private var rallyTts: TextToSpeech? = null
+    private var isRallyTtsReady: Boolean = false
+    private var lastAnnouncedMinute: Int = 0
     private var learnedStartMcuCode: Int = InputValidator.HCT_DEFAULT_VOL_UP_CODE
     private var learnedMarkerMcuCode: Int = InputValidator.HCT_DEFAULT_VOL_DOWN_CODE
     private var learningTargetSlot: Int = 0 // 0 = none, 1 = learning Start/Pause, 2 = learning Marker
@@ -178,6 +190,45 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    private val exportSetupJsonLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                runCatching {
+                    val setups = db.carSetupDao().getAllSetupsOnce()
+                    val json = BackupExporter.serializeCarSetupsToJson(setups)
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    }
+                }.onSuccess {
+                    Toast.makeText(this@MainActivity, "Car Setups exported to selected folder.", Toast.LENGTH_LONG).show()
+                }.onFailure { err ->
+                    Toast.makeText(this@MainActivity, "Setup export failed: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private val importSetupJsonLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                runCatching {
+                    val json = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    } ?: error("Unable to read selected file.")
+                    val setups = BackupExporter.parseCarSetupsFromJson(json)
+                    if (setups.isEmpty()) error("No car setups found in selected JSON file.")
+                    confirmAndApplyCarSetupRestore(setups)
+                }.onFailure { err ->
+                    Toast.makeText(this@MainActivity, "Invalid setup JSON: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     // Multi-channel receiver for Eonon HCT (Microntek) voltage broadcasts + native SWC irkeyDown
     private val hctHardwareReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -224,6 +275,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
             if (!isTimerRunning) return
             val nowMs = SystemClock.elapsedRealtime()
             val totalElapsed = accumulatedElapsedMs + (nowMs - timerStartRealtimeMs)
+            val crossedMinute = InputValidator.computeElapsedWholeMinuteMilestone(
+                elapsedMs = totalElapsed,
+                lastAnnouncedMinute = lastAnnouncedMinute
+            )
+            if (crossedMinute != null) {
+                lastAnnouncedMinute = crossedMinute
+                speakRallyAnnouncement(InputValidator.formatMinuteAnnouncementText(crossedMinute))
+            }
             renderRallyTimer(totalElapsed)
             timerHandler.postDelayed(this, 100L)
         }
@@ -259,7 +318,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         voltageOffsetVolts = prefs.getFloat("voltage_offset", 0.0f).toDouble()
         preferredVoltageSource = prefs.getString("preferred_voltage_source", "") ?: ""
         swcTimerControlEnabled = prefs.getBoolean("swc_timer_enabled", true)
+        voiceAnnounceEnabled = prefs.getBoolean("voice_announce_enabled", true)
         setupMediaSessionForSwc()
+        initRallyTextToSpeech()
         learnedStartMcuCode = prefs.getInt("learned_start_mcu_code", InputValidator.HCT_DEFAULT_VOL_UP_CODE)
         learnedMarkerMcuCode = prefs.getInt("learned_marker_mcu_code", InputValidator.HCT_DEFAULT_VOL_DOWN_CODE)
 
@@ -275,6 +336,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         binding.btnBackupRestore.setOnClickListener { showBackupRestoreDialog() }
         binding.btnAddServiceRecord.setOnClickListener { showServiceDialog(existingRecord = null) }
         binding.btnLogServiceFromReminders.setOnClickListener { showServiceDialog(existingRecord = null) }
+        binding.btnDeleteSetup.setOnClickListener { confirmDeleteActiveSetup() }
+        binding.btnBackupSetup.setOnClickListener { showCarSetupBackupRestoreDialog() }
         binding.btnLogNewSetup.setOnClickListener { cloneOrCreateSetup() }
     }
 
@@ -304,6 +367,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             registerReceiver(hctHardwareReceiver, filter)
         }
 
+        isAppInForeground = true
         syncAccessibilitySwcState()
         // refreshVoltageFromHctHardware()
         timerHandler.post(engineRuntimeRunnable)
@@ -313,6 +377,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onPause() {
         super.onPause()
+        isAppInForeground = false
+        syncAccessibilitySwcState()
         runCatching { unregisterReceiver(hctHardwareReceiver) }
         timerHandler.removeCallbacks(engineRuntimeRunnable)
         // timerHandler.removeCallbacks(voltagePollRunnable)
@@ -324,6 +390,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         timerHandler.removeCallbacks(timerTickRunnable)
         mediaSession?.isActive = false
         mediaSession?.release()
+        rallyTts?.stop()
+        rallyTts?.shutdown()
+        rallyTts = null
     }
 
     // Standard Android KeyEvent fallback (for Bluetooth remotes or non-MCU keys)
@@ -392,7 +461,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         mediaButtonEvent?.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
                     }
                     if (keyEvent != null && keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
-                        if (currentTab == MainTab.RALLY_TIMER && swcTimerControlEnabled) {
+                        if (isAppInForeground && swcTimerControlEnabled) {
                             handleIncomingSwcKey(keyEvent.keyCode, "MediaSession")
                             return true
                         }
@@ -401,25 +470,25 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 }
 
                 override fun onPlay() {
-                    if (currentTab == MainTab.RALLY_TIMER && swcTimerControlEnabled) {
+                    if (isAppInForeground && swcTimerControlEnabled) {
                         handleIncomingSwcKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, "MediaSession:Play")
                     }
                 }
 
                 override fun onPause() {
-                    if (currentTab == MainTab.RALLY_TIMER && swcTimerControlEnabled) {
+                    if (isAppInForeground && swcTimerControlEnabled) {
                         handleIncomingSwcKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, "MediaSession:Pause")
                     }
                 }
 
                 override fun onSkipToNext() {
-                    if (currentTab == MainTab.RALLY_TIMER && swcTimerControlEnabled) {
+                    if (isAppInForeground && swcTimerControlEnabled) {
                         handleIncomingSwcKey(KeyEvent.KEYCODE_MEDIA_NEXT, "MediaSession:Next")
                     }
                 }
 
                 override fun onSkipToPrevious() {
-                    if (currentTab == MainTab.RALLY_TIMER && swcTimerControlEnabled) {
+                    if (isAppInForeground && swcTimerControlEnabled) {
                         handleIncomingSwcKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS, "MediaSession:Prev")
                     }
                 }
@@ -439,16 +508,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
         mediaSession = session
     }
 
+    private var isAppInForeground: Boolean = false
+
     private fun syncAccessibilitySwcState() {
-        val onRally = currentTab == MainTab.RALLY_TIMER
-        SwcAccessibilityService.isRallyTimerForeground = onRally
+        SwcAccessibilityService.isAppForeground = isAppInForeground
         SwcAccessibilityService.isSwcInterceptionEnabled = swcTimerControlEnabled
         SwcAccessibilityService.isLearningModeActive = learningTargetSlot != 0
-        mediaSession?.isActive = onRally && swcTimerControlEnabled
+        mediaSession?.isActive = isAppInForeground && swcTimerControlEnabled
     }
 
     private fun handleIncomingSwcKey(keyCode: Int, source: String) {
-        if (currentTab != MainTab.RALLY_TIMER) return
+        if (!isAppInForeground) return
 
         if (learningTargetSlot != 0) {
             saveLearnedMcuCode(keyCode, source)
@@ -462,10 +532,24 @@ class MainActivity : AppCompatActivity(), LocationListener {
             learnedStartCode = learnedStartMcuCode,
             learnedMarkerCode = learnedMarkerMcuCode
         )
-        when (action) {
-            SwcTimerAction.START_PAUSE -> toggleRallyTimerStartPause()
-            SwcTimerAction.DROP_MARKER -> recordRallyMarker()
-            SwcTimerAction.NONE -> Unit
+        if (action == SwcTimerAction.NONE) return
+
+        val plan = InputValidator.resolveGlobalSwcExecution(
+            action = action,
+            isOnRallyTab = currentTab == MainTab.RALLY_TIMER,
+            isTimerRunning = isTimerRunning,
+            elapsedMs = accumulatedElapsedMs
+        )
+        if (plan.switchToRallyTab) {
+            selectTab(MainTab.RALLY_TIMER)
+        }
+        if (plan.startTimer && !isTimerRunning) {
+            toggleRallyTimerStartPause()
+        } else if (plan.toggleStartPause) {
+            toggleRallyTimerStartPause()
+        }
+        if (plan.dropMarker) {
+            recordRallyMarker()
         }
     }
 
@@ -496,7 +580,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun setupNavigation() {
-        selectTab(MainTab.SERVICE)
+        selectTab(lastSessionTab)
 
         binding.btnNavServiceHistory.setOnClickListener { selectTab(MainTab.SERVICE) }
         binding.btnNavReminders.setOnClickListener { selectTab(MainTab.REMINDERS) }
@@ -507,6 +591,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun selectTab(tab: MainTab) {
         currentTab = tab
+        lastSessionTab = tab
         syncAccessibilitySwcState()
         val activeColor = ContextCompat.getColor(this, R.color.accent_blue)
         val inactiveColor = ContextCompat.getColor(this, R.color.text_secondary)
@@ -670,10 +755,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
             isTimerRunning = false
             timerHandler.removeCallbacks(timerTickRunnable)
             accumulatedElapsedMs = 0L
+            lastAnnouncedMinute = 0
             recordedMarkers.clear()
             binding.btnRallyStartPause.text = "START / PAUSE"
             updateMarkerHeaderUi()
             renderRallyTimer(0L)
+        }
+
+        updateVoiceAnnounceBadgeUi()
+        binding.btnVoiceAnnounceToggle.setOnClickListener {
+            voiceAnnounceEnabled = !voiceAnnounceEnabled
+            prefs.edit().putBoolean("voice_announce_enabled", voiceAnnounceEnabled).apply()
+            updateVoiceAnnounceBadgeUi()
+            if (voiceAnnounceEnabled) {
+                speakRallyAnnouncement("Voice on")
+            }
         }
     }
 
@@ -750,16 +846,58 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    private fun initRallyTextToSpeech() {
+        rallyTts = TextToSpeech(applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                val tts = rallyTts ?: return@TextToSpeech
+                val langResult = tts.setLanguage(Locale.US)
+                if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts.setLanguage(Locale.getDefault())
+                }
+                tts.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                tts.setSpeechRate(1.08f)
+                isRallyTtsReady = true
+            } else {
+                isRallyTtsReady = false
+            }
+        }
+    }
+
+    private fun updateVoiceAnnounceBadgeUi() {
+        val green = ContextCompat.getColor(this, R.color.accent_green)
+        val muted = ContextCompat.getColor(this, R.color.text_secondary)
+        if (voiceAnnounceEnabled) {
+            binding.btnVoiceAnnounceToggle.text = "VOICE: ON"
+            binding.btnVoiceAnnounceToggle.setTextColor(green)
+        } else {
+            binding.btnVoiceAnnounceToggle.text = "VOICE: OFF"
+            binding.btnVoiceAnnounceToggle.setTextColor(muted)
+        }
+    }
+
+    private fun speakRallyAnnouncement(phrase: String) {
+        if (!voiceAnnounceEnabled || !isRallyTtsReady) return
+        val utteranceId = "rally_${SystemClock.elapsedRealtime()}"
+        rallyTts?.speak(phrase, TextToSpeech.QUEUE_ADD, null, utteranceId)
+    }
+
     private fun toggleRallyTimerStartPause() {
         if (isTimerRunning) {
             accumulatedElapsedMs += SystemClock.elapsedRealtime() - timerStartRealtimeMs
             isTimerRunning = false
             timerHandler.removeCallbacks(timerTickRunnable)
             binding.btnRallyStartPause.text = "START"
+            speakRallyAnnouncement("Timer pause")
         } else {
             timerStartRealtimeMs = SystemClock.elapsedRealtime()
             isTimerRunning = true
             binding.btnRallyStartPause.text = "PAUSE"
+            speakRallyAnnouncement("Timer start")
             timerHandler.post(timerTickRunnable)
         }
     }
@@ -785,6 +923,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         )
         recordedMarkers.add(marker)
         updateMarkerHeaderUi()
+        speakRallyAnnouncement("Marked")
     }
 
     private fun showAllMarkersDialog() {
@@ -1100,7 +1239,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         lifecycleScope.launch {
             db.carSetupDao().observeAllSetups().collect { setups ->
                 loadedSetups = setups
-                val names = setups.map { "${it.presetName} (${numberFormat.format(it.loggedAtMileage)} km)" }
+                val names = setups.map { it.presetName }
                 val spinnerAdapter = ArrayAdapter(
                     this@MainActivity,
                     android.R.layout.simple_spinner_dropdown_item,
@@ -1238,6 +1377,100 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 true
             }
         }.getOrDefault(false)
+    }
+
+    // --- CAR SETUP DELETE, EXPORT & IMPORT ---
+    private fun confirmDeleteActiveSetup() {
+        val pos = binding.spinnerSetupPresets.selectedItemPosition
+        val active = loadedSetups.getOrNull(pos) ?: loadedSetups.firstOrNull() ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Delete Car Setup")
+            .setMessage("Delete '${active.presetName}'? This cannot be undone.")
+            .setPositiveButton("Delete") { _, _ ->
+                lifecycleScope.launch {
+                    db.carSetupDao().delete(active)
+                    val remaining = db.carSetupDao().getAllSetupsOnce()
+                    if (remaining.isEmpty()) {
+                        db.carSetupDao().insert(defaultSepangProfile())
+                    }
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Deleted '${active.presetName}'",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showCarSetupBackupRestoreDialog() {
+        val setupCount = loadedSetups.size
+        val msg = "Saved Car Setups: $setupCount\n\n" +
+            "Export writes directly to Download/DriversBusyBox_CarSetup_Backup.json, or choose USB / custom folder:"
+
+        AlertDialog.Builder(this)
+            .setTitle("Car Setup JSON Backup & Restore")
+            .setMessage(msg)
+            .setPositiveButton("Export to Downloads") { _, _ ->
+                lifecycleScope.launch {
+                    val setups = db.carSetupDao().getAllSetupsOnce()
+                    val json = BackupExporter.serializeCarSetupsToJson(setups)
+                    val ok = writeTextToPublicDownloads(
+                        fileName = "DriversBusyBox_CarSetup_Backup.json",
+                        mimeType = "application/json",
+                        content = json
+                    )
+                    if (ok) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Exported ${setups.size} setup(s) to Download/DriversBusyBox_CarSetup_Backup.json",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        exportSetupJsonLauncher.launch("DriversBusyBox_CarSetup_Backup.json")
+                    }
+                }
+            }
+            .setNeutralButton("Export to USB / Folder") { _, _ ->
+                exportSetupJsonLauncher.launch("DriversBusyBox_CarSetup_Backup.json")
+            }
+            .setNegativeButton("Import / Restore JSON") { _, _ ->
+                importSetupJsonLauncher.launch(arrayOf("application/json", "*/*"))
+            }
+            .show()
+    }
+
+    private fun confirmAndApplyCarSetupRestore(setups: List<CarSetupProfile>) {
+        AlertDialog.Builder(this)
+            .setTitle("Confirm Car Setup Restore")
+            .setMessage(
+                "Backup contains ${setups.size} car setup profile(s).\n\n" +
+                    "How would you like to restore?"
+            )
+            .setPositiveButton("Replace Existing") { _, _ ->
+                lifecycleScope.launch {
+                    db.carSetupDao().deleteAll()
+                    db.carSetupDao().insertAll(setups)
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Restored ${setups.size} car setup(s).",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            .setNeutralButton("Merge (Keep Current)") { _, _ ->
+                lifecycleScope.launch {
+                    db.carSetupDao().insertAll(setups)
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Merged ${setups.size} car setup(s).",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun confirmEndCycle(record: ServiceRecord) {
